@@ -88,10 +88,9 @@ def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
             return True, "TP Hit"
     return False, "Time Out"
 
-with st.spinner("⏳ सभी क्रिप्टो पेयर्स का 60-दिन (15m) डेटा डाउनलोड और स्कैन हो रहा है..."):
+def scan_all_coins():
     raw_data = download_crypto_data(CRYPTO_PAIRS)
-    all_passed_coins = []
-
+    passed = []
     for ticker in CRYPTO_PAIRS:
         try:
             if ticker not in raw_data.columns.get_level_values(0):
@@ -180,8 +179,10 @@ with st.spinner("⏳ सभी क्रिप्टो पेयर्स क�
             sl_pct = max(0.50, min(range_pct * 0.65, 1.50))
             target_pct = sl_pct * rr_ratio
 
-            buy_wins, sell_wins = 0, 0
-            buy_info, sell_info = [], []
+            buy_wins = 0
+            sell_wins = 0
+            buy_info = []
+            sell_info = []
 
             for rank, idx in enumerate(top_indices):
                 m_close = float(ohlc_values[idx + pattern_length - 1, 3])
@@ -214,3 +215,5 @@ with st.spinner("⏳ सभी क्रिप्टो पेयर्स क�
             if win_rate < required_win_rate:
                 continue
 
+            best_idx = top_indices[0]
+            best_sub = top_sub_indices[0]
