@@ -10,12 +10,10 @@ import warnings
 warnings.filterwarnings('ignore')
 
 st.set_page_config(page_title="Crypto Momentum Scanner", layout="wide")
-
 st.title("🚀 क्रिप्टो मोमेंटम पैटर्न स्कैनर (15m)")
 st.caption("1:2.5 Risk-Reward | 10 ऐतिहासिक मैच | फिक्स्ड SL (No Trail)")
 
 if st.button("🔍 अभी स्कैन करें (Run Scan)", type="primary", use_container_width=True):
-
     crypto_pairs = [
         "BTC-USD", "ETH-USD", "SOL-USD", "BNB-USD", "XRP-USD",
         "ADA-USD", "DOGE-USD", "AVAX-USD", "TRX-USD", "DOT-USD",
@@ -62,33 +60,25 @@ if st.button("🔍 अभी स्कैन करें (Run Scan)", type="pri
             sl_price = entry_p * (1 - sl_pct / 100.0)
             tp_price = entry_p * (1 + target_pct / 100.0)
             for candle in fut_ohlc:
-                c_high, c_low = candle[1], candle[2]
-                if c_low <= sl_price:
+                if candle[2] <= sl_price:
                     return False, "SL Hit"
-                if c_high >= tp_price:
+                if candle[1] >= tp_price:
                     return True, "TP Hit"
         else:
             sl_price = entry_p * (1 + sl_pct / 100.0)
             tp_price = entry_p * (1 - target_pct / 100.0)
             for candle in fut_ohlc:
-                c_high, c_low = candle[1], candle[2]
-                if c_high >= sl_price:
+                if candle[1] >= sl_price:
                     return False, "SL Hit"
-                if c_low <= tp_price:
+                if candle[2] <= tp_price:
                     return True, "TP Hit"
         return False, "Time Out"
 
     with st.spinner("100 क्रिप्टो पेयर्स का डेटा डाउनलोड और स्कैन हो रहा है... कृपया 15-20 सेकंड रुकें..."):
         raw_data = yf.download(
-            tickers=crypto_pairs,
-            period="60d",
-            interval="15m",
-            group_by='ticker',
-            threads=True,
-            progress=False,
-            auto_adjust=True
+            tickers=crypto_pairs, period="60d", interval="15m",
+            group_by='ticker', threads=True, progress=False, auto_adjust=True
         )
-
         all_passed_coins = []
 
         for ticker in crypto_pairs:
@@ -139,7 +129,6 @@ if st.button("🔍 अभी स्कैन करें (Run Scan)", type="pri
                     continue
 
                 current_vec = normalize_ohlc_windows(current_ohlc[np.newaxis, :, :])[0]
-
                 hist_limit = len(ohlc_values) - (pattern_length + future_candles + 10)
                 all_windows = sliding_window_view(
                     ohlc_values[:hist_limit + pattern_length],
@@ -186,16 +175,13 @@ if st.button("🔍 अभी स्कैन करें (Run Scan)", type="pri
 
                 real_wins = 0
                 matches_info = []
-
                 for rank, idx in enumerate(top_indices):
                     m_window = ohlc_values[idx : idx + pattern_length]
                     m_close = float(m_window[-1, 3])
                     fut = ohlc_values[idx + pattern_length : idx + pattern_length + future_candles]
-
                     is_win, status_txt = check_real_trade_outcome(fut, m_close, is_current_buy_zone, sl_pct, target_pct)
                     if is_win:
                         real_wins += 1
-
                     matches_info.append({
                         'Rank': rank + 1,
                         'Start (IST)': df.index[idx].strftime('%d %b %Y %H:%M'),
@@ -218,3 +204,6 @@ if st.button("🔍 अभी स्कैन करें (Run Scan)", type="pri
                     'score': combined_score,
                     'current_df': current_df,
                     'hist_df': df.iloc[best_idx : best_idx + pattern_length + future_candles],
+                    'exactness': exactness_pct,
+                    'vol_ratio': vol_ratio,
+                    'is_buy_zone': is_current_buy_zone,
