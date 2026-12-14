@@ -14,10 +14,9 @@ CRYPTO_PAIRS = [
     "KAVA-USD", "ZIL-USD", "ROSE-USD", "CELO-USD", "SKL-USD", "UMA-USD", "BAND-USD", "SUSHI-USD", "KNC-USD", "COMP5692-USD",
     "QTUM-USD", "GLM-USD", "KSM-USD", "ONT-USD", "ZRX-USD", "ENJ-USD", "STORJ-USD", "ANKR-USD", "BAT-USD", "ICX-USD",
     "ZEC-USD", "DASH-USD", "NEO-USD", "IOTA-USD", "XTZ-USD", "EOS-USD", "WAVES-USD", "OMG-USD", "RVN-USD", "SC-USD",
-    "IOST-USD", "CELR-USD", "COTI-USD", "LRC-USD", "YFI-USD", "BAL-USD", "ZEN-USD", "1INCH-USD", "CRV-USD", "MINA-USD",
+    "IOST-USD", "CELR-USD", "COTI-USD", "LRC-USD", "YFI-USD", "BAL-USD", "ZEN-USD", "1INCH-USD", "MINA-USD",
     "HOT2682-USD", "DENT-USD", "WIN-USD", "BTT-USD", "CKB-USD", "ONE-USD", "TFUEL-USD", "STX4847-USD", "KAS-USD", "FET-USD"
 ]
-# डुप्लीकेट हटाएं
 CRYPTO_PAIRS = list(dict.fromkeys(CRYPTO_PAIRS))
 
 def build_price_vol_vectors(windows_ohlc, windows_vol, curr_avg_price):
@@ -99,12 +98,10 @@ def run_crypto_scan(
             current_vol = vol_values[-(pattern_length + 1):-1]
             current_df = df.iloc[-(pattern_length + 1):-1]
             
-            # 1. मिसिंग या फ्लैट Yahoo Finance डेटा को इग्नोर करें
             candle_ranges = current_ohlc[:, 1] - current_ohlc[:, 2]
             if np.any(candle_ranges <= 0) or np.any(current_vol <= 0):
                 continue
                 
-            # 2. समय की निरंतरता जांचें (बीच की कोई कैंडल गायब न हो)
             time_diff_mins = (current_df.index[-1] - current_df.index[0]).total_seconds() / 60.0
             if time_diff_mins > (pattern_length - 1) * 15:
                 continue
@@ -216,3 +213,8 @@ def run_crypto_scan(
             match1_adj_vol_mean = float(np.mean(hist_adj_vols[best_sub]))
             adj_vol_match_ratio = float(np.mean(current_vol) / max(match1_adj_vol_mean, 1e-8))
             
+            combined_score = (win_rate * 2.0) + exactness_pct + (vol_ratio * 5.0)
+            
+            all_passed_coins.append({
+                'ticker': ticker,
+                'score': combined_score,
