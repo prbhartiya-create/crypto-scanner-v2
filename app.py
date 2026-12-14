@@ -45,23 +45,21 @@ def fmt_p(val):
 def download_crypto_data(tickers):
     return yf.download(tickers=tickers, period="60d", interval="15m", group_by="ticker", threads=True, progress=False, auto_adjust=True)
 
-def build_price_vol_vectors(windows_ohlc, windows_vol, curr_avg_price):
-    w_avg = np.where(np.mean(windows_ohlc, axis=(1, 2), keepdims=True) == 0, 1e-8, np.mean(windows_ohlc, axis=(1, 2), keepdims=True))
-    scaled_ohlc = windows_ohlc * (curr_avg_price / w_avg)
-    w_min = scaled_ohlc.min(axis=(1, 2), keepdims=True)
-    w_max = scaled_ohlc.max(axis=(1, 2), keepdims=True)
-    norm_ohlc = (scaled_ohlc - w_min) / np.where((w_max - w_min) == 0, 1e-8, (w_max - w_min))
-    norm_body = (norm_ohlc[:, :, 3] - norm_ohlc[:, :, 0]) * 1.5
-    candle_color = np.sign(scaled_ohlc[:, :, 3] - scaled_ohlc[:, :, 0]) * 0.4
-    adj_vol = windows_vol * (w_avg[:, :, 0] / max(curr_avg_price, 1e-8))
+def build_vectors(w_ohlc, w_vol, curr_avg):
+    w_avg = np.where(np.mean(w_ohlc, axis=(1, 2), keepdims=True) == 0, 1e-8, np.mean(w_ohlc, axis=(1, 2), keepdims=True))
+    s_ohlc = w_ohlc * (curr_avg / w_avg)
+    w_min, w_max = s_ohlc.min(axis=(1, 2), keepdims=True), s_ohlc.max(axis=(1, 2), keepdims=True)
+    n_ohlc = (s_ohlc - w_min) / np.where((w_max - w_min) == 0, 1e-8, (w_max - w_min))
+    n_body = (n_ohlc[:, :, 3] - n_ohlc[:, :, 0]) * 1.5
+    c_col = np.sign(s_ohlc[:, :, 3] - s_ohlc[:, :, 0]) * 0.4
+    adj_vol = w_vol * (w_avg[:, :, 0] / max(curr_avg, 1e-8))
     v_max = np.where(np.max(adj_vol, axis=1, keepdims=True) == 0, 1e-8, np.max(adj_vol, axis=1, keepdims=True))
-    norm_vol = (adj_vol / v_max) * 0.8
-    return np.hstack([norm_ohlc.reshape(windows_ohlc.shape[0], -1), norm_body, candle_color, norm_vol]), adj_vol
+    return np.hstack([n_ohlc.reshape(w_ohlc.shape[0], -1), n_body, c_col, (adj_vol / v_max) * 0.8]), adj_vol
 
-def check_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
+def check_outcome(fut, entry_p, is_buy, sl_pct, tp_pct):
     sl_p = entry_p * (1 - sl_pct / 100.0) if is_buy else entry_p * (1 + sl_pct / 100.0)
-    tp_p = entry_p * (1 + target_pct / 100.0) if is_buy else entry_p * (1 - target_pct / 100.0)
-    for c in fut_ohlc:
+    tp_p = entry_p * (1 + tp_pct / 100.0) if is_buy else entry_p * (1 - tp_pct / 100.0)
+    for c in fut:
         if (is_buy and c[2] <= sl_p) or (not is_buy and c[1] >= sl_p):
             return False, "SL Hit"
         if (is_buy and c[1] >= tp_p) or (not is_buy and c[2] <= tp_p):
@@ -79,12 +77,9 @@ def run_scanner():
             if len(df) < 250:
                 continue
             df.index = df.index.tz_localize("UTC").tz_convert("Asia/Kolkata") if df.index.tz is None else df.index.tz_convert("Asia/Kolkata")
-            ohlc = df[["Open", "High", "Low", "Close"]].values
-            vol = df["Volume"].values
+            ohlc, vol = df[["Open", "High", "Low", "Close"]].values, df["Volume"].values
             live_price = float(ohlc[-1, 3])
-            curr_ohlc = ohlc[-(pattern_length + 1):-1]
-            curr_vol = vol[-(pattern_length + 1):-1]
-            curr_df = df.iloc[-(pattern_length + 1):-1]
+            curr_ohlc, curr_vol, curr_df = ohlc[-(pattern_length + 1):-1], vol[-(pattern_length + 1):-1], df.iloc[-(pattern_length + 1):-1]
             vol_ratio = float(np.mean(curr_vol) / max(np.mean(vol[-100:-1]), 1e-8))
             if vol_ratio < min_vol_ratio:
                 continue
@@ -93,7 +88,7 @@ def run_scanner():
             if range_pct < min_range_pct or np.sum(np.abs(curr_ohlc[:, 3] - curr_ohlc[:, 0])) == 0:
                 continue
             curr_avg = float(np.mean(curr_ohlc))
-            curr_vec = build_price_vol_vectors(curr_ohlc[np.newaxis, :, :], curr_vol[np.newaxis, :], curr_avg)[0][0]
+            curr_vec = build_vectors(curr_ohlc[np.newaxis, :, :], curr_vol[np.newaxis, :], curr_avg)[0][0]
             hist_limit = len(ohlc) - (pattern_length + future_candles + 5)
             if hist_limit < sample_matches * pattern_length:
                 continue
@@ -104,7 +99,7 @@ def run_scanner():
             if np.sum(valid_mask) < sample_matches:
                 continue
             valid_map = np.where(valid_mask)[0]
-            hist_vecs, hist_adj_vols = build_price_vol_vectors(all_w_ohlc[valid_mask], all_w_vol[valid_mask], curr_avg)
+            hist_vecs, hist_adj_vols = build_vectors(all_w_ohlc[valid_mask], all_w_vol[valid_mask], curr_avg)
             distances = np.linalg.norm(hist_vecs - curr_vec, axis=1)
             top_indices, top_sub = [], []
             for sub_idx in np.argsort(distances):
@@ -155,7 +150,11 @@ def run_scanner():
     return passed
 
 with st.spinner("⏳ क्रिप्टो पेयर्स का 60-दिन (15m) डेटा स्कैन हो रहा है..."):
-    all_passed_coins = run_scanner()
+    all_passed = run_scanner()
 
-if all_passed_coins:
-    st.success(f"✅ कुल {len(all_passed_coins)} हाई-प्रोबेबिलिटी कॉइन्स ({required_win_rate}%+ सफलता दर) पास हुए!")
+if all_passed:
+    st.success(f"✅ कुल {len(all_passed)} हाई-प्रोबेबिलिटी कॉइन्स ({required_win_rate}%+ सफलता दर) पास हुए!")
+    names = [f"{c['ticker']} ({'BUY' if c['is_buy_zone'] else 'SELL'} | {c['win_rate']:.0f}% Win)" for c in all_passed]
+    b = all_passed[names.index(st.selectbox("🔍 विवरण और चार्ट देखने के लिए कॉइन चुनें:", names))]
+    cp, lp = b["pattern_close"], b["live_price"]
+    side_lbl = "BUY (LONG)" if b["is_buy_zone"] else "SELL (SHORT)"
