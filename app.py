@@ -30,14 +30,15 @@ def chk_tr(fut, ep, buy, sl, tp):
 
 if st.button("🔍 प्रो ATR स्कैन चलाएं (Run Pro Scan)", type="primary", use_container_width=True):
     pairs = ["BTC-USD","ETH-USD","SOL-USD","BNB-USD","XRP-USD","ADA-USD","DOGE-USD","AVAX-USD","TRX-USD","DOT-USD","LINK-USD","TON11419-USD","SHIB-USD","LTC-USD","BCH-USD","NEAR-USD","UNI7083-USD","APT21794-USD","ICP-USD","ETC-USD","XLM-USD","HBAR-USD","ATOM-USD","FIL-USD","VET-USD","ARB11841-USD","OP-USD","INJ-USD","IMX10603-USD","RENDER-USD","GRT6719-USD","AAVE-USD","ALGO-USD","S-USD","THETA-USD","SUI20947-USD","SEI-USD","TIA-USD","FET-USD","PEPE24478-USD","GALA-USD","SAND-USD","MANA-USD","AXS-USD","CHZ-USD","CRV-USD","SNX-USD","COMP5692-USD","MKR-USD","LDO-USD","RUNE-USD","DYDX-USD","ENS-USD","EGLD-USD","FLOW-USD","KAVA-USD","ZIL-USD","BAT-USD","1INCH-USD","ANKR-USD","ROSE-USD","CELO-USD","SKL-USD","UMA-USD","BAND-USD","SUSHI-USD","KNC-USD","CTSI-USD","SPELL-USD","ILV-USD","QTUM-USD","GLM-USD","KSM-USD","ONT-USD","ZRX-USD","ENJ-USD","STORJ-USD","ICX-USD","OMG-USD","SC-USD","ZEC-USD","DASH-USD","NEO-USD","IOTA-USD","XTZ-USD","EOS-USD","WAVES-USD","RVN-USD","DGB-USD","HOT2682-USD","IOST-USD","CELR-USD","COTI-USD","LRC-USD","YFI-USD","BAL-USD","ZEN-USD","ONE3945-USD","HNT-USD","MINA-USD"]
-    with st.spinner("100 कॉइन्स पर 14-ATR SL और 50-EMA स्कैन चल रहा है..."):
-        raw = yf.download(tickers=pairs, period="60d", interval="15m", group_by='ticker', threads=True, progress=False, auto_adjust=True)
-        passed = []
+    with st.spinner("100 कॉइन्स का ताज़ा डेटा डाउनलोड हो रहा है..."):
+        raw = yf.download(tickers=pairs, period="60d", interval="15m", group_by='ticker', threads=False, progress=False, auto_adjust=True)
+        passed, loaded = [], 0
         for t in pairs:
             try:
                 if t not in raw.columns.get_level_values(0): continue
                 df = raw[t].dropna(subset=['Open', 'High', 'Low', 'Close', 'Volume']).copy()
                 if len(df) < 250: continue
+                loaded += 1
                 df.index = df.index.tz_localize('UTC').tz_convert('Asia/Kolkata') if df.index.tz is None else df.index.tz_convert('Asia/Kolkata')
                 df['EMA'] = df['Close'].ewm(span=50, adjust=False).mean()
                 d = df['Close'].diff()
@@ -87,9 +88,9 @@ if st.button("🔍 प्रो ATR स्कैन चलाएं (Run Pro Sca
                 passed.append({'t': t, 'sc': wr * 2 + ex + vr * 5, 'cdf': cdf, 'hdf': df.iloc[tidx[0] : tidx[0] + 54], 'ex': ex, 'vr': vr, 'rsi': cr, 'buy': buy, 'cs': cdf.index[0].strftime('%d %b %H:%M'), 'ce': cdf.index[-1].strftime('%d %b %H:%M'), 'cp': cc, 'lp': float(ohlc[-1, 3]), 'sl': sl, 'tp': tp, 'rw': rw, 'wr': wr, 'mi': mi})
             except Exception: continue
 
+    st.caption(f"📊 कुल लोड हुए कॉइन्स: {loaded}/100 | पास हुए कॉइन्स: {len(passed)}")
     if passed:
         passed.sort(key=lambda x: x['sc'], reverse=True)
-        st.success(f"✅ कुल {len(passed)} कॉइन्स (60%+ Win Rate) पास हुए!")
         b = passed[0]
         slp = b['cp'] * (1 - b['sl'] / 100.0) if b['buy'] else b['cp'] * (1 + b['sl'] / 100.0)
         tpp = b['cp'] * (1 + b['tp'] / 100.0) if b['buy'] else b['cp'] * (1 - b['tp'] / 100.0)
@@ -110,4 +111,4 @@ if st.button("🔍 प्रो ATR स्कैन चलाएं (Run Pro Sca
             st.subheader("📌 अन्य पास हुए कॉइन्स")
             st.dataframe(pd.DataFrame([{"कॉइन": i['t'], "दिशा": "BUY" if i['buy'] else "SELL", "सफलता": f"{i['wr']:.0f}% ({i['rw']}/10)", "SL%": f"{i['sl']:.2f}%", "Entry": fmt_p(i['cp']), "Live": fmt_p(i['lp']), "SL": fmt_p(i['cp']*(1-i['sl']/100) if i['buy'] else i['cp']*(1+i['sl']/100)), "Target": fmt_p(i['cp']*(1+i['tp']/100) if i['buy'] else i['cp']*(1-i['tp']/100))} for i in passed[1:]]), use_container_width=True, hide_index=True)
     else:
-        st.warning("❌ अभी 60%+ सफलता दर और 50-EMA ट्रेंड पास करने वाला कोई कॉइन नहीं मिला। थोड़ी देर बाद पुनः प्रयास करें।")
+        st.warning("❌ अभी 60%+ सफलता दर पास करने वाला कोई कॉइन नहीं मिला। थोड़ी देर बाद पुनः प्रयास करें।")
