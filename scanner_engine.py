@@ -40,7 +40,7 @@ def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
             return True, "TP Hit"
     return False, "Time Out"
 
-def run_crypto_scan(pattern_length=5, future_candles=48, sample_matches=10, min_range_pct=0.35, min_vol_ratio=1.0, rr_ratio=2.5, required_win_rate=60.0):
+def run_crypto_scan(pattern_length=5, future_candles=48, sample_matches=10, min_range_pct=0.30, min_vol_ratio=1.10, rr_ratio=2.5, required_win_rate=60.0):
     raw_data = yf.download(tickers=CRYPTO_PAIRS, period="60d", interval="15m", group_by='ticker', threads=True, progress=False, auto_adjust=True)
     all_passed = []
     for ticker in CRYPTO_PAIRS:
@@ -52,18 +52,22 @@ def run_crypto_scan(pattern_length=5, future_candles=48, sample_matches=10, min_
             ohlc, vol = df[['Open', 'High', 'Low', 'Close']].values, df['Volume'].values
             live_p = float(ohlc[-1, 3])
             c_ohlc, c_vol, c_df = ohlc[-(pattern_length + 1):-1], vol[-(pattern_length + 1):-1], df.iloc[-(pattern_length + 1):-1]
+            
+            # 1. मिसिंग/फ्लैट डेटा फ़िल्टर
             if np.any((c_ohlc[:, 1] - c_ohlc[:, 2]) <= 0) or np.any(c_vol <= 0): continue
             if (c_df.index[-1] - c_df.index[0]).total_seconds() / 60.0 > (pattern_length - 1) * 15: continue
+            
+            # 2. मज़बूत वॉल्यूम फ़िल्टर (औसत से 1.10x अधिक + आखिरी 2 कैंडल्स में बढ़ता वॉल्यूम)
             vol_ratio = float(np.mean(c_vol) / max(np.mean(vol[-100:-1]), 1e-8))
             if vol_ratio < min_vol_ratio: continue
+            if np.mean(c_vol[-2:]) <= np.mean(c_vol[:3]): continue
+            
             c_high, c_low, c_close = float(np.max(c_ohlc[:, 1])), float(np.min(c_ohlc[:, 2])), float(c_ohlc[-1, 3])
             range_pct = ((c_high - c_low) / max(c_low, 1e-8)) * 100.0
             if range_pct < min_range_pct or np.sum(np.abs(c_ohlc[:, 3] - c_ohlc[:, 0])) == 0: continue
             
-            # 1. बड़ा ट्रेंड और मोमेंटम फ़िल्टर (पिछली 20 कैंडल्स = 5 घंटे का रुझान)
+            # 3. 5-घंटे का ट्रेंड और क्लोजिंग मज़बूती
             trend_5hr_pct = ((c_close - float(ohlc[-21, 0])) / max(float(ohlc[-21, 0]), 1e-8)) * 100.0
-            
-            # 2. 5वीं कैंडल की क्लोजिंग मज़बूती (Closing Strength)
             last_c_range = max(float(c_ohlc[-1, 1] - c_ohlc[-1, 2]), 1e-8)
             close_pos = (c_close - float(c_ohlc[-1, 2])) / last_c_range
             
@@ -89,10 +93,10 @@ def run_crypto_scan(pattern_length=5, future_candles=48, sample_matches=10, min_
                 if len(top_idx) == sample_matches: break
             if len(top_idx) < sample_matches: continue
             
-            # 3. न्यूनतम सटीकता फ़िल्टर (#1 मैच कम से कम 85% सटीक होना अनिवार्य)
+            # 4. सटीकता फ़िल्टर (कम से कम 80% सटीकता)
             best_i, best_s = top_idx[0], top_sub[0]
             exact_pct = max(0.0, (1.0 - (float(dists[best_s]) / 6.5)) * 100.0)
-            if exact_pct < 85.0: continue
+            if exact_pct < 80.0: continue
             
             sl_pct = max(0.50, min(range_pct * 0.65, 1.50))
             target_pct = sl_pct * rr_ratio
@@ -112,13 +116,12 @@ def run_crypto_scan(pattern_length=5, future_candles=48, sample_matches=10, min_
             win_rate, real_wins, m_info = (b_wr, b_wins, b_info) if is_buy else (s_wr, s_wins, s_info)
             if win_rate < required_win_rate: continue
             
-            # ट्रेंड और क्लोजिंग मज़बूती की पुष्टि
-            if is_buy and (trend_5hr_pct < 0 or close_pos < 0.55): continue
-            if not is_buy and (trend_5hr_pct > 0 or close_pos > 0.45): continue
+            if is_buy and (trend_5hr_pct < 0 or close_pos < 0.45): continue
+            if not is_buy and (trend_5hr_pct > 0 or close_pos > 0.55): continue
             
             adj_ratio = float(np.mean(c_vol) / max(float(np.mean(h_adj_vols[best_s])), 1e-8))
             all_passed.append({
-                'ticker': ticker, 'score': (win_rate * 2.0) + exact_pct + (vol_ratio * 5.0),
+                'ticker': ticker, 'score': (win_rate * 2.0) + exact_pct + (vol_ratio * 8.0),
                 'current_df': c_df, 'hist_df': df.iloc[best_i : best_i + pattern_length + future_candles],
                 'exactness': exact_pct, 'vol_ratio': vol_ratio, 'adj_vol_ratio': adj_ratio, 'is_buy_zone': is_buy,
                 'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'), 'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'),
