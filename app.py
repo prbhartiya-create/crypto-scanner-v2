@@ -18,7 +18,6 @@ st.set_page_config(
 st.title("📊 प्योर 5-कैंडल क्रिप्टो पैटर्न स्कैनर (No Indicators)")
 st.caption("15-मिनट चार्ट | पिछले 60 दिनों का डेटा | Average Price Scaling & Value-Adjusted Volume")
 
-# साइडबार सेटिंग्स
 st.sidebar.header("⚙️ स्कैनर सेटिंग्स")
 pattern_length = st.sidebar.number_input("पैटर्न कैंडल्स (Pattern Length)", min_value=3, max_value=10, value=5)
 future_candles = st.sidebar.number_input("आगे की जांच कैंडल्स (Future Candles)", min_value=12, max_value=96, value=48)
@@ -63,25 +62,19 @@ def download_crypto_data(tickers):
 def build_price_vol_vectors(windows_ohlc, windows_vol, curr_avg_price):
     w_avg_price = np.mean(windows_ohlc, axis=(1, 2), keepdims=True)
     w_avg_price = np.where(w_avg_price == 0, 1e-8, w_avg_price)
-    
     price_scale = curr_avg_price / w_avg_price
     scaled_ohlc = windows_ohlc * price_scale
-    
     w_min = scaled_ohlc.min(axis=(1, 2), keepdims=True)
     w_max = scaled_ohlc.max(axis=(1, 2), keepdims=True)
     denom = np.where((w_max - w_min) == 0, 1e-8, (w_max - w_min))
     norm_ohlc = (scaled_ohlc - w_min) / denom
-    
     norm_body = (norm_ohlc[:, :, 3] - norm_ohlc[:, :, 0]) * 1.5
     candle_color = np.sign(scaled_ohlc[:, :, 3] - scaled_ohlc[:, :, 0]) * 0.4
-    
     vol_adj_factor = w_avg_price[:, :, 0] / max(curr_avg_price, 1e-8)
     adj_vol = windows_vol * vol_adj_factor
-    
     v_max = np.max(adj_vol, axis=1, keepdims=True)
     v_max = np.where(v_max == 0, 1e-8, v_max)
     norm_vol = (adj_vol / v_max) * 0.8
-    
     flat_ohlc = norm_ohlc.reshape(windows_ohlc.shape[0], -1)
     return np.hstack([flat_ohlc, norm_body, candle_color, norm_vol]), adj_vol
 
@@ -193,15 +186,12 @@ with st.spinner("⏳ सभी क्रिप्टो पेयर्स क�
             for rank, idx in enumerate(top_indices):
                 m_close = float(ohlc_values[idx + pattern_length - 1, 3])
                 fut = ohlc_values[idx + pattern_length : idx + pattern_length + future_candles]
-
                 b_win, b_txt = check_real_trade_outcome(fut, m_close, True, sl_pct, target_pct)
                 s_win, s_txt = check_real_trade_outcome(fut, m_close, False, sl_pct, target_pct)
-
                 if b_win:
                     buy_wins += 1
                 if s_win:
                     sell_wins += 1
-
                 t_start = df.index[idx].strftime("%d %b %Y %H:%M")
                 t_end = df.index[idx + pattern_length - 1].strftime("%d %b %Y %H:%M")
                 buy_info.append({"मैच #": rank + 1, "शुरुआत (IST)": t_start, "समाप्ति (IST)": t_end, "परिणाम": b_txt})
@@ -219,3 +209,8 @@ with st.spinner("⏳ सभी क्रिप्टो पेयर्स क�
                 is_buy_zone = False
                 win_rate = sell_wr
                 real_wins = sell_wins
+                matches_info = sell_info
+
+            if win_rate < required_win_rate:
+                continue
+
