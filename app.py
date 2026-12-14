@@ -41,7 +41,9 @@ if st.button("🔍 प्रो ATR स्कैन चलाएं (Run Pro Sca
                 df.index = df.index.tz_localize('UTC').tz_convert('Asia/Kolkata') if df.index.tz is None else df.index.tz_convert('Asia/Kolkata')
                 df['EMA'] = df['Close'].ewm(span=50, adjust=False).mean()
                 d = df['Close'].diff()
-                df['RSI'] = 100 - (100 / (1 + (d.clip(lower=0).ewm(alpha=1/14, adjust=False).mean() / np.where((-d.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean() == 0, 1e-8, (-d.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()))))
+                g = d.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
+                l = (-d.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+                df['RSI'] = 100 - (100 / (1 + (g / np.where(l == 0, 1e-8, l))))
                 pc = df['Close'].shift(1)
                 df['ATR'] = pd.concat([df['High'] - df['Low'], (df['High'] - pc).abs(), (df['Low'] - pc).abs()], axis=1).max(axis=1).ewm(alpha=1/14, adjust=False).mean()
                 ohlc, vols, ema_v, rsi_v, atr_v = df[['Open', 'High', 'Low', 'Close']].values, df['Volume'].values, df['EMA'].values, df['RSI'].values, df['ATR'].values
