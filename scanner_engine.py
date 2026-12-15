@@ -114,7 +114,8 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
 
     ohlc_values = df[['Open', 'High', 'Low', 'Close']].values
     vol_values = df['Volume'].values
-    ts_ns = df.index.view('int64') // 10**9
+    # सटीक सेकंड्स टाइमस्टैम्प (Pandas के सभी वर्ज़न के लिए 100% सुरक्षित)
+    ts_ns = ((df.index.tz_convert('UTC') - pd.Timestamp('1970-01-01', tz='UTC')) // pd.Timedelta('1s')).to_numpy(dtype=np.int64)
     live_price = float(ohlc_values[-1, 3])
 
     curr_seq_ohlc = ohlc_values[-total_seq:]
