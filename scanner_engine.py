@@ -98,7 +98,7 @@ def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
             return True, "TP Hit"
 
     return False, "Time Out"
-def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_pct, min_vol_ratio, future_candles):
+def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_pct, min_vol_ratio, future_candles, stats):
     pattern_length = 5
     total_seq = 6
     sample_matches = 10
@@ -117,7 +117,6 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     ts_ns = df.index.view('int64') // 10**9
     live_price = float(ohlc_values[-1, 3])
 
-    # केवल पिछले 5 बंद कैंडल्स + 1 चलती हुई लाइव कैंडल (कुल 6 कैंडल्स)
     curr_seq_ohlc = ohlc_values[-total_seq:]
     curr_seq_vol = vol_values[-total_seq:]
     curr_seq_ts = ts_ns[-total_seq:]
@@ -130,27 +129,27 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     curr_pat_vol = curr_seq_vol[:pattern_length]
     curr_live_candle = curr_seq_ohlc[-1]
 
-    # चलती हुई 6वीं लाइव कैंडल पर नियम जांचें
     trade_dir, break_level = check_breakout_confirmation(curr_pat_ohlc, curr_live_candle)
     if trade_dir is None:
         return None
+
+    stats['breakout_found'] += 1
     is_buy_zone = (trade_dir == "BUY")
 
-    # वॉल्यूम औसत की तुलना पिछले 5 बंद कैंडल्स पर करें (क्योंकि लाइव कैंडल अभी अधूरी है)
     vol_ratio = float(np.mean(curr_pat_vol) / max(np.mean(vol_values[-105:-1]), 1e-8))
-    if vol_ratio < (min_vol_ratio * 0.75):
+    if vol_ratio < (min_vol_ratio * 0.50):
+        stats['vol_rejected'] += 1
         return None
 
     curr_avg_price = float(np.mean(curr_pat_ohlc))
     curr_dollar_vol = float(np.mean(curr_pat_vol) * curr_avg_price)
-    if curr_dollar_vol <= 0:
-        return None
 
     c_high = float(np.max(curr_pat_ohlc[:, 1]))
     c_low = float(np.min(curr_pat_ohlc[:, 2]))
     entry_close = float(curr_live_candle[3])
     range_pct = ((c_high - c_low) / max(c_low, 1e-8)) * 100.0
-    if range_pct < (min_range_pct * 0.80):
+    if range_pct < (min_range_pct * 0.60):
+        stats['range_rejected'] += 1
         return None
 
     curr_m12 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 48), 3]) / ohlc_values[-(total_seq + 48), 3]) * 100.0
@@ -177,19 +176,15 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     h_highs = np.max(pat_only_ohlc[:, :, 1], axis=1)
     h_lows = np.min(pat_only_ohlc[:, :, 2], axis=1)
     h_ranges = ((h_highs - h_lows) / np.where(h_lows == 0, 1e-8, h_lows)) * 100.0
-    range_mask = (h_ranges >= (min_range_pct * 0.80))
+    range_mask = (h_ranges >= (min_range_pct * 0.60))
 
-    h_avg_prices = np.mean(pat_only_ohlc, axis=(1, 2))
-    h_dollar_vols = np.mean(all_seq_vol[:, :pattern_length], axis=1) * h_avg_prices
-    dvol_ratio = h_dollar_vols / curr_dollar_vol
-    dvol_mask = (dvol_ratio >= 0.20) & (dvol_ratio <= 5.0)
-
-    candidate_indices = np.where(no_gap_mask & range_mask & dvol_mask)[0]
+    candidate_indices = np.where(no_gap_mask & range_mask)[0]
     if len(candidate_indices) < sample_matches:
         return None
 
     confirmed_sub = [idx for idx in candidate_indices if check_breakout_confirmation(all_seq_ohlc[idx, :pattern_length, :], all_seq_ohlc[idx, -1, :])[0] == trade_dir]
     if len(confirmed_sub) < sample_matches:
+        stats['hist_rejected'] += 1
         return None
 
     confirmed_sub = np.array(confirmed_sub)
@@ -251,6 +246,7 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
 
     win_rate = (wins / sample_matches) * 100.0
     if win_rate < required_win_rate:
+        stats['winrate_rejected'] += 1
         return None
 
     best_o_idx = top_orig_indices[0]
@@ -283,6 +279,7 @@ def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0
         auto_adjust=True
     )
 
+    stats = {'breakout_found': 0, 'vol_rejected': 0, 'range_rejected': 0, 'hist_rejected': 0, 'winrate_rejected': 0}
     passed_coins = list()
     for ticker in CRYPTO_PAIRS:
         try:
@@ -290,7 +287,7 @@ def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0
                 continue
             res = analyze_single_coin(
                 raw_data[ticker], ticker, required_win_rate,
-                min_rr_ratio, min_range_pct, min_vol_ratio, future_candles
+                min_rr_ratio, min_range_pct, min_vol_ratio, future_candles, stats
             )
             if res is not None:
                 passed_coins.append(res)
@@ -298,4 +295,6 @@ def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0
             continue
 
     passed_coins.sort(key=lambda x: x['score'], reverse=True)
+    if passed_coins:
+        passed_coins[0]['scan_stats'] = stats
     return passed_coins
