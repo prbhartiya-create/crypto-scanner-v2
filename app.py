@@ -35,20 +35,20 @@ if st.button("🔍 Scan 97 Pairs with Out-of-Sample Test", type="primary", use_c
             min_vol_ratio=min_vol_ratio,
             future_candles=future_candles
         )
-        st.session_state['scan_passed'] = passed
-        st.session_state['scan_watch'] = watchlist
-        st.session_state['scan_stats'] = stats
-        st.session_state['scan_fut'] = future_candles
+        st.session_state['scan_passed_v3'] = passed
+        st.session_state['scan_watch_v3'] = watchlist
+        st.session_state['scan_stats_v3'] = stats
+        st.session_state['scan_fut_v3'] = future_candles
 
-passed = st.session_state.get('scan_passed', None)
-watchlist = st.session_state.get('scan_watch', list())
-stats = st.session_state.get('scan_stats', None)
-used_fut = st.session_state.get('scan_fut', future_candles)
+passed = st.session_state.get('scan_passed_v3', None)
+watchlist = st.session_state.get('scan_watch_v3', list())
+stats = st.session_state.get('scan_stats_v3', None)
+used_fut = st.session_state.get('scan_fut_v3', future_candles)
 
 if stats is not None:
     st.caption(
-        f"📊 **Scan Summary:** Active Data: {stats['valid_data']} coins | "
-        f"Pattern Matched: {stats['breakout_found']} coins | "
+        f"📊 **Scan Summary:** Active Data: {stats.get('valid_data', 0)} coins | "
+        f"Pattern Matched: {stats.get('breakout_found', 0)} coins | "
         f"OOS-Verified (**{required_win_rate}%+** Overall & **2/3+** OOS): **{len(passed)} coins**"
     )
 
@@ -59,7 +59,10 @@ if passed is not None:
         st.warning(f"⚠️ अभी OOS परीक्षा (2/3+ OOS और {required_win_rate}%+ कुल विन-रेट) पास करने वाला कॉइन नहीं मिला, नीचे उच्चतम OOS स्कोर वाले **{len(watchlist)} कॉइन्स** दिखाए गए हैं:")
 
     if len(display_list) > 0:
-        coin_names = [f"#{i+1} {r['ticker']} | {r['setup_type']} | OOS: {r['oos_wins']}/3 ({r['oos_wr']:.0f}%) | Total: {r['win_rate']:.0f}%" for i, r in enumerate(display_list)]
+        coin_names = [
+            f"#{i+1} {r.get('ticker')} | {r.get('setup_type')} | OOS: {r.get('oos_wins', 0)}/3 ({r.get('oos_wr', 0):.0f}%) | Total: {r.get('win_rate', 0):.0f}%"
+            for i, r in enumerate(display_list)
+        ]
         selected_label = st.selectbox("📌 Select Coin to Inspect Chart & OOS Test Results:", coin_names)
         sel_idx = coin_names.index(selected_label)
         b = display_list[sel_idx]
@@ -74,10 +77,10 @@ if passed is not None:
             tp_price = ep * (1 - b['target_pct'] / 100.0)
             badge_icon = "🔴"
 
-        st.success(f"🏆 Action for **{b['ticker']}**: {badge_icon} **{b['setup_type']}** | 🧪 OOS Pass: **{b['oos_wins']}/3 ({b['oos_wr']:.0f}%)**")
+        st.success(f"🏆 Action for **{b['ticker']}**: {badge_icon} **{b['setup_type']}** | 🧪 OOS Pass: **{b.get('oos_wins', 0)}/3 ({b.get('oos_wr', 0):.0f}%)**")
 
         c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("OOS Test (Unseen 3)", f"{b['oos_wr']:.0f}% ({b['oos_wins']}/3)", f"Total: {b['win_rate']:.0f}% ({b['real_wins']}/10)")
+        c1.metric("OOS Test (Unseen 3)", f"{b.get('oos_wr', 0):.0f}% ({b.get('oos_wins', 0)}/3)", f"Total: {b['win_rate']:.0f}% ({b['real_wins']}/10)")
         c2.metric("Entry Price", fmt_p(ep), f"Live: {fmt_p(lp)}")
         c3.metric("Train Median SL", fmt_p(sl_price), f"-{b['sl_pct']:.2f}% Risk", delta_color="inverse")
         c4.metric(f"Train TP (1:{b['actual_rr']:.2f})", fmt_p(tp_price), f"+{b['target_pct']:.2f}% Target")
@@ -116,7 +119,7 @@ if passed is not None:
                 all_rows.append({
                     'Coin': item['ticker'],
                     'Best Strategy': item['setup_type'],
-                    'OOS Test (New 3)': f"{item['oos_wins']}/3 ({item['oos_wr']:.0f}%)",
+                    'OOS Test (New 3)': f"{item.get('oos_wins', 0)}/3 ({item.get('oos_wr', 0):.0f}%)",
                     'Total Win Rate': f"{item['win_rate']:.0f}% ({item['real_wins']}/10)",
                     'Avg Time': f"{item['avg_win_c']}c",
                     'Entry': fmt_p(item['entry_price']),
@@ -127,4 +130,3 @@ if passed is not None:
             st.dataframe(pd.DataFrame(all_rows), use_container_width=True, hide_index=True)
     else:
         st.error("❌ अभी किसी भी कॉइन में डेटा या पैटर्न नहीं मिला। 2-3 मिनट बाद दोबारा स्कैन करें।")
-
