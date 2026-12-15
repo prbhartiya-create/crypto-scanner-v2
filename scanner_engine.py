@@ -3,132 +3,212 @@ import pandas as pd
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 import warnings
+
 warnings.filterwarnings('ignore')
 
 CRYPTO_PAIRS = [
-    "BTC-USD", "ETH-USD", "SOL-USD", "BNB-USD", "XRP-USD", "ADA-USD", "DOGE-USD", "TRX-USD", "AVAX-USD", "DOT-USD",
-    "LINK-USD", "TON11419-USD", "SHIB-USD", "LTC-USD", "BCH-USD", "NEAR-USD", "UNI7083-USD", "APT21794-USD", "ICP-USD", "ETC-USD",
-    "XLM-USD", "HBAR-USD", "ATOM-USD", "FIL-USD", "VET-USD", "ARB11841-USD", "OP-USD", "INJ-USD", "RNDR-USD", "IMX10603-USD",
-    "GRT6719-USD", "AAVE-USD", "ALGO-USD", "THETA-USD", "SUI20947-USD", "SEI-USD", "TIA22861-USD", "FTM-USD", "EGLD-USD", "AXS-USD",
-    "GALA-USD", "SAND-USD", "MANA-USD", "CHZ-USD", "CRV-USD", "SNX-USD", "RUNE-USD", "DYDX-USD", "ENS-USD", "FLOW-USD",
-    "KAVA-USD", "ZIL-USD", "ROSE-USD", "CELO-USD", "SKL-USD", "UMA-USD", "BAND-USD", "SUSHI-USD", "KNC-USD", "COMP5692-USD",
-    "QTUM-USD", "GLM-USD", "KSM-USD", "ONT-USD", "ZRX-USD", "ENJ-USD", "STORJ-USD", "ANKR-USD", "BAT-USD", "ICX-USD",
-    "ZEC-USD", "DASH-USD", "NEO-USD", "IOTA-USD", "XTZ-USD", "EOS-USD", "WAVES-USD", "OMG-USD", "RVN-USD", "SC-USD",
-    "IOST-USD", "CELR-USD", "COTI-USD", "LRC-USD", "YFI-USD", "BAL-USD", "ZEN-USD", "1INCH-USD", "MINA-USD",
-    "HOT2682-USD", "DENT-USD", "WIN-USD", "BTT-USD", "CKB-USD", "ONE-USD", "TFUEL-USD", "STX4847-USD", "KAS-USD", "FET-USD"
+    "BTC-USD", "ETH-USD", "SOL-USD", "BNB-USD", "XRP-USD", "ADA-USD", "DOGE-USD",
+    "LINK-USD", "TON11419-USD", "SHIB-USD", "LTC-USD", "BCH-USD", "NEAR-USD", "UNI7083-USD",
+    "XLM-USD", "HBAR-USD", "ATOM-USD", "FIL-USD", "VET-USD", "ARB11841-USD", "OP-USD",
+    "GRT6719-USD", "AAVE-USD", "ALGO-USD", "THETA-USD", "SUI20947-USD", "SEI-USD",
+    "GALA-USD", "SAND-USD", "MANA-USD", "AXS-USD", "CHZ-USD", "CRV-USD", "SNX-USD",
+    "RUNE-USD", "DYDX-USD", "ENS-USD", "EGLD-USD", "FLOW-USD", "KAVA-USD", "ZIL-USD",
+    "ROSE-USD", "CELO-USD", "SKL-USD", "UMA-USD", "BAND-USD", "SUSHI-USD", "KNC-USD",
+    "QTUM-USD", "GLM-USD", "KSM-USD", "ONT-USD", "ZRX-USD", "ENJ-USD", "STORJ-USD",
+    "ZEC-USD", "DASH-USD", "NEO-USD", "IOTA-USD", "XTZ-USD", "EOS-USD", "WAVES-USD",
+    "IOST-USD", "CELR-USD", "COTI-USD", "LRC-USD", "YFI-USD", "BAL-USD", "ZEN-USD",
+    "TRX-USD", "AVAX-USD", "DOT-USD", "ICP-USD", "APT21794-USD", "INJ-USD", "RENDER-USD",
+    "FET-USD", "PEPE24478-USD", "BONK-USD", "WIF-USD", "FLOKI-USD", "JASMY-USD", "PYTH-USD",
+    "TIA22861-USD", "STX4847-USD", "IMX10603-USD", "MKR-USD", "LDO-USD", "COMP5692-USD",
+    "RPL-USD", "ANKR-USD", "BAT-USD", "OMG-USD", "ICX-USD", "SC-USD", "RVN-USD", "HOT2682-USD"
 ]
 
-def build_price_vol_vectors(windows_ohlc, windows_vol, curr_avg_price):
-    w_avg = np.where(np.mean(windows_ohlc, axis=(1, 2), keepdims=True) == 0, 1e-8, np.mean(windows_ohlc, axis=(1, 2), keepdims=True))
-    scaled = windows_ohlc * (curr_avg_price / w_avg)
-    w_min, w_max = scaled.min(axis=(1, 2), keepdims=True), scaled.max(axis=(1, 2), keepdims=True)
-    norm_ohlc = (scaled - w_min) / np.where((w_max - w_min) == 0, 1e-8, (w_max - w_min))
+def check_breakout_confirmation(pat_ohlc, conf_candle):
+    c_open, c_high, c_low, c_close = conf_candle
+    is_conf_green = c_close > c_open
+    is_conf_red = c_close < c_open
+
+    red_candles = pat_ohlc[pat_ohlc[:, 3] < pat_ohlc[:, 0]]
+    green_candles = pat_ohlc[pat_ohlc[:, 3] > pat_ohlc[:, 0]]
+
+    if is_conf_green and len(red_candles) > 0:
+        last_red_high = float(red_candles[-1, 1])
+        if c_high > last_red_high:
+            return "BUY", last_red_high
+
+    if is_conf_red and len(green_candles) > 0:
+        last_green_low = float(green_candles[-1, 2])
+        if c_low < last_green_low:
+            return "SELL", last_green_low
+
+    return None, None
+
+def build_enriched_vectors(windows_ohlc, windows_vol, macro_12h, macro_24h):
+    w_min = windows_ohlc.min(axis=(1, 2), keepdims=True)
+    w_max = windows_ohlc.max(axis=(1, 2), keepdims=True)
+    denom = np.where((w_max - w_min) == 0, 1e-8, (w_max - w_min))
+    norm_ohlc = (windows_ohlc - w_min) / denom
+
     norm_body = (norm_ohlc[:, :, 3] - norm_ohlc[:, :, 0]) * 1.5
-    candle_color = np.sign(scaled[:, :, 3] - scaled[:, :, 0]) * 0.4
-    adj_vol = windows_vol * (w_avg[:, :, 0] / max(curr_avg_price, 1e-8))
-    v_max = np.where(np.max(adj_vol, axis=1, keepdims=True) == 0, 1e-8, np.max(adj_vol, axis=1, keepdims=True))
-    norm_vol = (adj_vol / v_max) * 0.8
-    return np.hstack([norm_ohlc.reshape(windows_ohlc.shape[0], -1), norm_body, candle_color, norm_vol]), adj_vol
+    candle_color = np.sign(windows_ohlc[:, :, 3] - windows_ohlc[:, :, 0]) * 0.4
+
+    v_max = np.max(windows_vol, axis=1, keepdims=True)
+    v_max = np.where(v_max == 0, 1e-8, v_max)
+    norm_vol_shape = (windows_vol / v_max) * 0.8
+
+    m12 = np.clip(macro_12h / 5.0, -1.5, 1.5).reshape(-1, 1) * 1.2
+    m24 = np.clip(macro_24h / 8.0, -1.5, 1.5).reshape(-1, 1) * 1.2
+
+    flat_ohlc = norm_ohlc.reshape(windows_ohlc.shape[0], -1)
+    return np.hstack([flat_ohlc, norm_body, candle_color, norm_vol_shape, m12, m24])
+
+def measure_excursions(fut_ohlc, entry_p, is_buy):
+    if is_buy:
+        max_fav = ((np.max(fut_ohlc[:, 1]) - entry_p) / entry_p) * 100.0
+        max_adv = ((entry_p - np.min(fut_ohlc[:, 2])) / entry_p) * 100.0
+    else:
+        max_fav = ((entry_p - np.min(fut_ohlc[:, 2])) / entry_p) * 100.0
+        max_adv = ((np.max(fut_ohlc[:, 1]) - entry_p) / entry_p) * 100.0
+    return max(0.0, float(max_fav)), max(0.0, float(max_adv))
 
 def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
-    sl_p = entry_p * (1 - sl_pct / 100.0) if is_buy else entry_p * (1 + sl_pct / 100.0)
-    tp_p = entry_p * (1 + target_pct / 100.0) if is_buy else entry_p * (1 - target_pct / 100.0)
-    for c in fut_ohlc:
-        if (is_buy and c[2] <= sl_p) or (not is_buy and c[1] >= sl_p):
+    sl_price = entry_p * (1 - sl_pct / 100.0) if is_buy else entry_p * (1 + sl_pct / 100.0)
+    tp_price = entry_p * (1 + target_pct / 100.0) if is_buy else entry_p * (1 - target_pct / 100.0)
+
+    for candle in fut_ohlc:
+        c_open, c_high, c_low, c_close = candle
+        hit_sl = (is_buy and c_low <= sl_price) or (not is_buy and c_high >= sl_price)
+        hit_tp = (is_buy and c_high >= tp_price) or (not is_buy and c_low <= tp_price)
+
+        if hit_sl and hit_tp:
+            is_bullish = c_close >= c_open
+            if is_buy:
+                return (True, "TP Hit (Same-Candle Bullish)") if is_bullish else (False, "SL Hit (Same-Candle Bearish)")
+            else:
+                return (True, "TP Hit (Same-Candle Bearish)") if not is_bullish else (False, "SL Hit (Same-Candle Bullish)")
+        elif hit_sl:
             return False, "SL Hit"
-        if (is_buy and c[1] >= tp_p) or (not is_buy and c[2] <= tp_p):
+        elif hit_tp:
             return True, "TP Hit"
+
     return False, "Time Out"
 
-def run_crypto_scan(pattern_length=5, future_candles=48, sample_matches=10, min_range_pct=0.30, min_vol_ratio=1.10, rr_ratio=2.5, required_win_rate=60.0):
-    raw_data = yf.download(tickers=CRYPTO_PAIRS, period="60d", interval="15m", group_by='ticker', threads=True, progress=False, auto_adjust=True)
-    all_passed = []
+def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0.30, min_vol_ratio=0.85, future_candles=48):
+    pattern_length = 5
+    total_seq = 6
+    sample_matches = 10
+
+    raw_data = yf.download(
+        tickers=CRYPTO_PAIRS,
+        period="60d",
+        interval="15m",
+        group_by='ticker',
+        threads=True,
+        progress=False,
+        auto_adjust=True
+    )
+
+    passed_coins = []
     for ticker in CRYPTO_PAIRS:
         try:
-            if ticker not in raw_data.columns.get_level_values(0): continue
+            if ticker not in raw_data.columns.get_level_values(0):
+                continue
             df = raw_data[ticker].dropna(subset=['Open', 'High', 'Low', 'Close', 'Volume']).copy()
-            if len(df) < 250: continue
-            df.index = df.index.tz_localize('UTC').tz_convert('Asia/Kolkata') if df.index.tz is None else df.index.tz_convert('Asia/Kolkata')
-            ohlc, vol = df[['Open', 'High', 'Low', 'Close']].values, df['Volume'].values
-            live_p = float(ohlc[-1, 3])
-            c_ohlc, c_vol, c_df = ohlc[-(pattern_length + 1):-1], vol[-(pattern_length + 1):-1], df.iloc[-(pattern_length + 1):-1]
-            
-            # 1. मिसिंग/फ्लैट डेटा फ़िल्टर
-            if np.any((c_ohlc[:, 1] - c_ohlc[:, 2]) <= 0) or np.any(c_vol <= 0): continue
-            if (c_df.index[-1] - c_df.index[0]).total_seconds() / 60.0 > (pattern_length - 1) * 15: continue
-            
-            # 2. मज़बूत वॉल्यूम फ़िल्टर (औसत से 1.10x अधिक + आखिरी 2 कैंडल्स में बढ़ता वॉल्यूम)
-            vol_ratio = float(np.mean(c_vol) / max(np.mean(vol[-100:-1]), 1e-8))
-            if vol_ratio < min_vol_ratio: continue
-            if np.mean(c_vol[-2:]) <= np.mean(c_vol[:3]): continue
-            
-            c_high, c_low, c_close = float(np.max(c_ohlc[:, 1])), float(np.min(c_ohlc[:, 2])), float(c_ohlc[-1, 3])
+            if len(df) < 350:
+                continue
+
+            if df.index.tz is None:
+                df.index = df.index.tz_localize('UTC').tz_convert('Asia/Kolkata')
+            else:
+                df.index = df.index.tz_convert('Asia/Kolkata')
+
+            ohlc_values = df[['Open', 'High', 'Low', 'Close']].values
+            vol_values = df['Volume'].values
+            ts_ns = df.index.view('int64') // 10**9
+            live_price = float(ohlc_values[-1, 3])
+
+            curr_seq_ohlc = ohlc_values[-(total_seq + 1):-1]
+            curr_seq_vol = vol_values[-(total_seq + 1):-1]
+            curr_seq_ts = ts_ns[-(total_seq + 1):-1]
+            curr_seq_df = df.iloc[-(total_seq + 1):-1]
+
+            if (curr_seq_ts[-1] - curr_seq_ts[0]) != (total_seq - 1) * 900:
+                continue
+
+            curr_pat_ohlc = curr_seq_ohlc[:pattern_length]
+            curr_pat_vol = curr_seq_vol[:pattern_length]
+            curr_conf_candle = curr_seq_ohlc[-1]
+
+            trade_dir, break_level = check_breakout_confirmation(curr_pat_ohlc, curr_conf_candle)
+            if trade_dir is None:
+                continue
+            is_buy_zone = (trade_dir == "BUY")
+
+            vol_ratio = float(np.mean(curr_seq_vol) / max(np.mean(vol_values[-105:-1]), 1e-8))
+            if vol_ratio < min_vol_ratio:
+                continue
+
+            curr_avg_price = float(np.mean(curr_pat_ohlc))
+            curr_dollar_vol = float(np.mean(curr_pat_vol) * curr_avg_price)
+            if curr_dollar_vol <= 0:
+                continue
+
+            c_high = float(np.max(curr_pat_ohlc[:, 1]))
+            c_low = float(np.min(curr_pat_ohlc[:, 2]))
+            entry_close = float(curr_conf_candle[3])
             range_pct = ((c_high - c_low) / max(c_low, 1e-8)) * 100.0
-            if range_pct < min_range_pct or np.sum(np.abs(c_ohlc[:, 3] - c_ohlc[:, 0])) == 0: continue
-            
-            # 3. 5-घंटे का ट्रेंड और क्लोजिंग मज़बूती
-            trend_5hr_pct = ((c_close - float(ohlc[-21, 0])) / max(float(ohlc[-21, 0]), 1e-8)) * 100.0
-            last_c_range = max(float(c_ohlc[-1, 1] - c_ohlc[-1, 2]), 1e-8)
-            close_pos = (c_close - float(c_ohlc[-1, 2])) / last_c_range
-            
-            curr_avg = float(np.mean(c_ohlc))
-            curr_vec = build_price_vol_vectors(c_ohlc[np.newaxis, :, :], c_vol[np.newaxis, :], curr_avg)[0][0]
-            h_limit = len(ohlc) - (pattern_length + future_candles + 5)
-            if h_limit < sample_matches * pattern_length: continue
-            all_w_ohlc = sliding_window_view(ohlc[:h_limit + pattern_length], window_shape=(pattern_length, 4))[:, 0, :, :]
-            all_w_vol = sliding_window_view(vol[:h_limit + pattern_length], window_shape=pattern_length)
-            h_highs, h_lows = np.max(all_w_ohlc[:, :, 1], axis=1), np.min(all_w_ohlc[:, :, 2], axis=1)
+            if range_pct < min_range_pct:
+                continue
+
+            curr_m12 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 49), 3]) / ohlc_values[-(total_seq + 49), 3]) * 100.0
+            curr_m24 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 97), 3]) / ohlc_values[-(total_seq + 97), 3]) * 100.0
+
+            current_vec = build_enriched_vectors(
+                curr_pat_ohlc[np.newaxis, :, :],
+                curr_pat_vol[np.newaxis, :],
+                np.array([curr_m12]),
+                np.array([curr_m24])
+            )[0]
+
+            start_min = 96
+            hist_limit = len(ohlc_values) - (total_seq + future_candles + 6)
+            if hist_limit - start_min < sample_matches * total_seq:
+                continue
+
+            all_seq_ohlc = sliding_window_view(ohlc_values[start_min : hist_limit + total_seq], (total_seq, 4))[:, 0, :, :]
+            all_seq_vol = sliding_window_view(vol_values[start_min : hist_limit + total_seq], total_seq)
+            all_seq_ts = sliding_window_view(ts_ns[start_min : hist_limit + total_seq], total_seq)
+
+            no_gap_mask = (all_seq_ts[:, -1] - all_seq_ts[:, 0]) == (total_seq - 1) * 900
+            pat_only_ohlc = all_seq_ohlc[:, :pattern_length, :]
+            h_highs = np.max(pat_only_ohlc[:, :, 1], axis=1)
+            h_lows = np.min(pat_only_ohlc[:, :, 2], axis=1)
             h_ranges = ((h_highs - h_lows) / np.where(h_lows == 0, 1e-8, h_lows)) * 100.0
-            valid_mask = (h_ranges >= min_range_pct) & np.all((all_w_ohlc[:, :, 1] - all_w_ohlc[:, :, 2]) > 0, axis=1) & np.all(all_w_vol > 0, axis=1)
-            if np.sum(valid_mask) < sample_matches: continue
-            valid_map = np.where(valid_mask)[0]
-            h_vecs, h_adj_vols = build_price_vol_vectors(all_w_ohlc[valid_mask], all_w_vol[valid_mask], curr_avg)
-            dists = np.linalg.norm(h_vecs - curr_vec, axis=1)
-            top_idx, top_sub = [], []
-            for sub in np.argsort(dists):
-                orig = int(valid_map[sub])
-                if all(abs(orig - ch) >= pattern_length for ch in top_idx):
-                    top_idx.append(orig)
-                    top_sub.append(sub)
-                if len(top_idx) == sample_matches: break
-            if len(top_idx) < sample_matches: continue
-            
-            # 4. सटीकता फ़िल्टर (कम से कम 80% सटीकता)
-            best_i, best_s = top_idx[0], top_sub[0]
-            exact_pct = max(0.0, (1.0 - (float(dists[best_s]) / 6.5)) * 100.0)
-            if exact_pct < 80.0: continue
-            
-            sl_pct = max(0.50, min(range_pct * 0.65, 1.50))
-            target_pct = sl_pct * rr_ratio
-            b_wins, s_wins, b_info, s_info = 0, 0, [], []
-            for r, idx in enumerate(top_idx):
-                m_close = float(ohlc[idx + pattern_length - 1, 3])
-                fut = ohlc[idx + pattern_length : idx + pattern_length + future_candles]
-                bw, bt = check_real_trade_outcome(fut, m_close, True, sl_pct, target_pct)
-                sw, st_txt = check_real_trade_outcome(fut, m_close, False, sl_pct, target_pct)
-                if bw: b_wins += 1
-                if sw: s_wins += 1
-                ts, te = df.index[idx].strftime('%d %b %Y %H:%M'), df.index[idx + pattern_length - 1].strftime('%d %b %Y %H:%M')
-                b_info.append({'rank': r + 1, 'start': ts, 'end': te, 'outcome': bt})
-                s_info.append({'rank': r + 1, 'start': ts, 'end': te, 'outcome': st_txt})
-            b_wr, s_wr = (b_wins / sample_matches) * 100.0, (s_wins / sample_matches) * 100.0
-            is_buy = b_wr >= s_wr
-            win_rate, real_wins, m_info = (b_wr, b_wins, b_info) if is_buy else (s_wr, s_wins, s_info)
-            if win_rate < required_win_rate: continue
-            
-            if is_buy and (trend_5hr_pct < 0 or close_pos < 0.45): continue
-            if not is_buy and (trend_5hr_pct > 0 or close_pos > 0.55): continue
-            
-            adj_ratio = float(np.mean(c_vol) / max(float(np.mean(h_adj_vols[best_s])), 1e-8))
-            all_passed.append({
-                'ticker': ticker, 'score': (win_rate * 2.0) + exact_pct + (vol_ratio * 8.0),
-                'current_df': c_df, 'hist_df': df.iloc[best_i : best_i + pattern_length + future_candles],
-                'exactness': exact_pct, 'vol_ratio': vol_ratio, 'adj_vol_ratio': adj_ratio, 'is_buy_zone': is_buy,
-                'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'), 'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'),
-                'hist_start': df.index[best_i].strftime('%d %b %Y %H:%M'), 'hist_end': df.index[best_i + pattern_length - 1].strftime('%d %b %Y %H:%M'),
-                'pattern_close': c_close, 'live_price': live_p, 'sl_pct': sl_pct, 'target_pct': target_pct,
-                'real_wins': real_wins, 'win_rate': win_rate, 'sample_count': sample_matches, 'matches_info': m_info
-            })
-        except Exception: continue
-    all_passed.sort(key=lambda x: x['score'], reverse=True)
-    return all_passed
+            range_mask = (h_ranges >= min_range_pct)
+
+            h_avg_prices = np.mean(pat_only_ohlc, axis=(1, 2))
+            h_dollar_vols = np.mean(all_seq_vol[:, :pattern_length], axis=1) * h_avg_prices
+            dvol_ratio = h_dollar_vols / curr_dollar_vol
+            dvol_mask = (dvol_ratio >= 0.35) & (dvol_ratio <= 3.0)
+
+            candidate_indices = np.where(no_gap_mask & range_mask & dvol_mask)[0]
+            if len(candidate_indices) < sample_matches:
+                continue
+
+            confirmed_sub = [idx for idx in candidate_indices if check_breakout_confirmation(all_seq_ohlc[idx, :pattern_length, :], all_seq_ohlc[idx, -1, :])[0] == trade_dir]
+            if len(confirmed_sub) < sample_matches:
+                continue
+
+            confirmed_sub = np.array(confirmed_sub)
+            orig_positions = confirmed_sub + start_min
+
+            h_m12 = ((ohlc_values[orig_positions + pattern_length - 1, 3] - ohlc_values[orig_positions - 48, 3]) / ohlc_values[orig_positions - 48, 3]) * 100.0
+            h_m24 = ((ohlc_values[orig_positions + pattern_length - 1, 3] - ohlc_values[orig_positions - 96, 3]) / ohlc_values[orig_positions - 96, 3]) * 100.0
+
+            hist_vecs = build_enriched_vectors(all_seq_ohlc[confirmed_sub, :pattern_length, :], all_seq_vol[confirmed_sub, :pattern_length], h_m12, h_m24)
+            distances = np.linalg.norm(hist_vecs - current_vec, axis=1)
+            sorted_order = np.argsort(distances)
+
+            top_orig_indices, top_dist_indices = [], []
+            for s_i in sorted_order:
+                o_idx = int(orig_positions[s_i])
