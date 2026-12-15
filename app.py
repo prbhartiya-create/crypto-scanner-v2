@@ -1,75 +1,112 @@
 import streamlit as st
+import pandas as pd
 import matplotlib.pyplot as plt
 import mplfinance as mpf
-from scanner_engine import run_crypto_scan
+from scanner_engine import run_crypto_scanner
 
-st.set_page_config(page_title="Crypto 5-Candle Scanner", layout="wide")
-
-st.title("📊 Crypto 5-Candle Pure Pattern Scanner (15m IST)")
-st.caption("Yahoo Finance Missing/Flat Data Filter Active • Fixed SL (No Trail) • 1:2.5 Risk-Reward")
+st.set_page_config(page_title="Crypto Pattern Scanner Pro", layout="wide")
+st.title("🚀 Pure 5-Candle Pattern + Breakout Confirmation Scanner")
+st.caption("High/Low Breakout Confirmation • Historical Majority SL/TP • 12h/24h Macro Context • Gap-Free 15m Data")
 
 def fmt_p(val):
     dec = 8 if val < 0.01 else (4 if val < 10 else 2)
     return f"${val:.{dec}f}"
 
-if st.button("🚀 नया स्कैन चलाएं (Run Scan)", type="primary", use_container_width=True):
-    with st.spinner("100 क्रिप्टो पेयर्स का डेटा डाउनलोड और स्कैन हो रहा है (15-20 सेकंड)..."):
-        passed_coins = run_crypto_scan(
-            pattern_length=5,
-            future_candles=48,
-            sample_matches=10,
-            min_range_pct=0.30,
-            min_vol_ratio=0.85,
-            rr_ratio=2.5,
-            required_win_rate=60.0
+with st.sidebar:
+    st.header("⚙️ Scanner Settings")
+    required_win_rate = st.slider("Min Win Rate (%)", 50, 90, 60, step=10)
+    min_rr_ratio = st.slider("Min Risk-Reward (1 : X)", 1.5, 4.0, 2.0, step=0.5)
+    min_range_pct = st.number_input("Min 5-Candle Range (%)", value=0.30, step=0.05)
+    min_vol_ratio = st.number_input("Min Volume Ratio (x)", value=0.85, step=0.05)
+    future_candles = st.selectbox(
+        "Future Check Window",
+,
+        index=1,
+        format_func=lambda x: f"{x} Candles ({x*15//60} Hours)"
+    )
+
+if st.button("🔍 Scan 97 Active Crypto Pairs Now", type="primary", use_container_width=True):
+    with st.spinner("Downloading 15m data & running breakout confirmation analysis (15-20s)..."):
+        st.session_state['scan_results'] = run_crypto_scanner(
+            required_win_rate=required_win_rate,
+            min_rr_ratio=min_rr_ratio,
+            min_range_pct=min_range_pct,
+            min_vol_ratio=min_vol_ratio,
+            future_candles=future_candles
+        )
+        st.session_state['scan_fut_candles'] = future_candles
+
+results = st.session_state.get('scan_results', None)
+used_fut = st.session_state.get('scan_fut_candles', future_candles)
+
+if results is not None:
+    if len(results) > 0:
+        coin_names = [f"#{i+1} {r['ticker']} ({r['trade_dir']} | Win: {r['win_rate']:.0f}%)" for i, r in enumerate(results)]
+        selected_label = st.selectbox("📌 Select Confirmed Coin to Inspect Chart & Matches:", coin_names)
+        sel_idx = coin_names.index(selected_label)
+        b = results[sel_idx]
+
+        ep, lp = b['entry_price'], b['live_price']
+        if b['is_buy_zone']:
+            sl_price = ep * (1 - b['sl_pct'] / 100.0)
+            tp_price = ep * (1 + b['target_pct'] / 100.0)
+            action_badge = "🟢 BUY (LONG) - Green Candle broke Last Red High"
+        else:
+            sl_price = ep * (1 + b['sl_pct'] / 100.0)
+            tp_price = ep * (1 - b['target_pct'] / 100.0)
+            action_badge = "🔴 SELL (SHORT) - Red Candle broke Last Green Low"
+
+        st.success(f"🏆 Setup: **{b['ticker']}** | {action_badge}")
+
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Win Rate (10 Matches)", f"{b['win_rate']:.0f}% ({b['real_wins']}/10)")
+        c2.metric("Entry (Confirm Close)", fmt_p(ep), f"Live: {fmt_p(lp)}")
+        c3.metric("Majority Fixed SL", fmt_p(sl_price), f"-{b['sl_pct']:.2f}% Risk", delta_color="inverse")
+        c4.metric(f"Majority TP (1:{b['actual_rr']:.2f})", fmt_p(tp_price), f"+{b['target_pct']:.2f}% Target")
+        c5.metric("Pattern Exactness", f"{b['exactness']:.1f}%", f"Vol: {b['vol_ratio']:.2f}x")
+
+        st.info(
+            f"**Current 6-Candle Window (IST):** {b['curr_start']} ➔ {b['curr_end']}  |  "
+            f"**Broken Level:** {fmt_p(b['break_level'])}  |  "
+            f"**#1 Match (IST):** {b['hist_start']} ➔ {b['hist_end']}"
         )
 
-    if passed_coins:
-        b = passed_coins[0]
-        cp, lp = b['pattern_close'], b['live_price']
-        
-        if b['is_buy_zone']:
-            better_side = "BUY (LONG) 🟢"
-            sl_price = cp * (1 - b['sl_pct'] / 100.0)
-            rr_target_price = cp * (1 + b['target_pct'] / 100.0)
-        else:
-            better_side = "SELL (SHORT) 🔴"
-            sl_price = cp * (1 + b['sl_pct'] / 100.0)
-            rr_target_price = cp * (1 - b['target_pct'] / 100.0)
+        fig, axes = plt.subplots(1, 2, figsize=(16, 5.5))
+        mpf.plot(b['current_df'], type='candle', style='charles', ax=axes[0], warn_too_much_data=100)
+        axes[0].axvline(x=4.5, color='orange', linestyle=':', linewidth=1.5, label='Confirmation Candle')
+        axes[0].axhline(y=b['break_level'], color='purple', linestyle='--', linewidth=1.2, label='Broken Level')
+        axes[0].set_title(f"{b['ticker']} - Current 5 Pattern + 1 Confirm (15m IST)")
+        axes[0].legend()
 
-        st.success(f"🏆 सर्वश्रेष्ठ सेटअप: **{b['ticker']}** | सटीकता: **{b['exactness']:.2f}%** | वॉल्यूम: **{b['vol_ratio']:.2f}x**")
-        
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("ट्रेड दिशा (Action)", better_side, f"Win Rate: {b['win_rate']:.0f}% ({b['real_wins']}/10)")
-        col2.metric("पैटर्न क्लोज़ (Limit Entry)", fmt_p(cp), f"Live: {fmt_p(lp)}")
-        col3.metric("फिक्स्ड SL (No Trail)", fmt_p(sl_price), f"-{b['sl_pct']:.2f}% Risk", delta_color="inverse")
-        col4.metric("1:2.5 टारगेट (Target)", fmt_p(rr_target_price), f"+{b['target_pct']:.2f}% Target")
-
-        st.info(f"📅 **वर्तमान 5-कैंडल अवधि (IST):** {b['curr_start']} से {b['curr_end']}  \n🔎 **नंबर 1 मैच अवधि (IST):** {b['hist_start']} से {b['hist_end']}")
-
-        fig, axes = plt.subplots(1, 2, figsize=(16, 5))
-        mpf.plot(b['current_df'], type='candle', style='charles', ax=axes[0], warn_too_much_data=1000)
-        axes[0].set_title(f"{b['ticker']} - Current 5 Candles (15m IST)")
-
-        mpf.plot(b['hist_df'], type='candle', style='charles', ax=axes[1], warn_too_much_data=1000)
-        axes[1].axvline(x=4.5, color='blue', linestyle='--', linewidth=1.5, label='Entry Point')
-        axes[1].set_title(f"{b['ticker']} - #1 Match ({b['exactness']:.2f}%) + Next 48 Candles")
+        mpf.plot(b['hist_df'], type='candle', style='charles', ax=axes[1], warn_too_much_data=100)
+        axes[1].axvline(x=5.5, color='blue', linestyle='--', linewidth=1.5, label='Entry Point')
+        axes[1].set_title(f"{b['ticker']} - #1 Match ({b['exactness']:.2f}%) + Next {used_fut} Candles")
         axes[1].legend()
+
         plt.tight_layout()
         st.pyplot(fig)
 
-        st.subheader("📋 पिछले 10 ऐतिहासिक मैचों का असली परिणाम (48 कैंडल्स के भीतर)")
-        for m in b['matches_info']:
-            icon = "✅" if m['outcome'] == "TP Hit" else "❌"
-            st.write(f"{icon} **मैच #{m['rank']}** | {m['start']} से {m['end']} | परिणाम: **{m['outcome']}**")
+        st.subheader("📋 Top 10 Confirmed Historical Matches Outcome")
+        st.dataframe(pd.DataFrame(b['matches_info']), use_container_width=True, hide_index=True)
 
-        if len(passed_coins) > 1:
-            st.divider()
-            st.subheader("📌 अन्य पास हुए कॉइन्स (60%+ सफलता दर)")
-            for item in passed_coins[1:]:
-                s_txt = "BUY" if item['is_buy_zone'] else "SELL"
-                sl_p = item['pattern_close'] * (1 - item['sl_pct']/100) if item['is_buy_zone'] else item['pattern_close'] * (1 + item['sl_pct']/100)
-                tp_p = item['pattern_close'] * (1 + item['target_pct']/100) if item['is_buy_zone'] else item['pattern_close'] * (1 - item['target_pct']/100)
-                st.write(f"• **{item['ticker']}** | {s_txt} | Win: **{item['win_rate']:.0f}%** | Exact: **{item['exactness']:.1f}%** | Entry: `{fmt_p(item['pattern_close'])}` | SL: `{fmt_p(sl_p)}` | TP: `{fmt_p(tp_p)}`")
+        if len(results) > 1:
+            st.subheader("📌 All Confirmed Setups Summary (60%+ Win Rate)")
+            all_rows = []
+            for item in results:
+                sl_p = item['entry_price'] * (1 - item['sl_pct']/100) if item['is_buy_zone'] else item['entry_price'] * (1 + item['sl_pct']/100)
+                tp_p = item['entry_price'] * (1 + item['target_pct']/100) if item['is_buy_zone'] else item['entry_price'] * (1 - item['target_pct']/100)
+                all_rows.append({
+                    'Coin': item['ticker'],
+                    'Direction': item['trade_dir'],
+                    'Win Rate': f"{item['win_rate']:.0f}%",
+                    'Exactness': f"{item['exactness']:.1f}%",
+                    'Broken Level': fmt_p(item['break_level']),
+                    'Entry Price': fmt_p(item['entry_price']),
+                    'Live Price': fmt_p(item['live_price']),
+                    'SL Price': f"{fmt_p(sl_p)} ({item['sl_pct']:.2f}%)",
+                    'TP Price': f"{fmt_p(tp_p)} ({item['target_pct']:.2f}%)",
+                    'R:R': f"1:{item['actual_rr']:.2f}"
+                })
+            st.dataframe(pd.DataFrame(all_rows), use_container_width=True, hide_index=True)
     else:
-        st.warning("❌ वर्तमान में 60%+ सफलता दर और साफ डेटा पास करने वाला कोई कॉइन नहीं मिला। थोड़ी देर बाद दोबारा स्कैन करें।")
+        st.warning("❌ वर्तमान में कन्फर्मेशन कैंडल और 60%+ बहुमत नियम पास करने वाला कोई कॉइन नहीं मिला। अगली 15-मिनट कैंडल बंद होने पर दोबारा स्कैन करें।")
