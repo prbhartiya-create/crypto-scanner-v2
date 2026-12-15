@@ -90,16 +90,14 @@ def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
 
 def evaluate_oos_direction(ohlc_values, df_index, top_orig_indices, total_seq, future_candles, is_buy_side, min_rr_ratio):
     """
-    Out-of-Sample (OOS) मूल्यांकन:
-    - पुराने 7 मैचों (Train) से Median SL और TP निकाला जाएगा।
-    - सबसे ताज़ा 3 मैचों (OOS Test) पर उसकी असली परीक्षा होगी।
+    Out-of-Sample (OOS) + High Win-Rate (1:1.3 से 1:1.8 RR) मूल्यांकन:
+    - पुराने 7 मैचों (Train) से सुरक्षित SL और तेज़ टारगेट निकाला जाएगा।
+    - सबसे ताज़ा 3 मैचों (OOS Test) पर इसकी असली परीक्षा होगी।
     """
-    # समय के अनुसार क्रमबद्ध करें ताकि सबसे ताज़ा 3 मैच अलग हो सकें
     chrono_indices = sorted(top_orig_indices)
     train_indices = chrono_indices[:7]
     oos_indices = chrono_indices[7:]
 
-    # 1. केवल 7 पुराने (Train) मैचों से SL और TP तय करना
     tr_fav, tr_adv = list(), list()
     for o_idx in train_indices:
         m_entry = float(ohlc_values[o_idx + total_seq - 1, 3])
@@ -109,21 +107,19 @@ def evaluate_oos_direction(ohlc_values, df_index, top_orig_indices, total_seq, f
         tr_adv.append(mae)
 
     fav_arr, adv_arr = np.array(tr_fav), np.array(tr_adv)
-    top_5_tr = np.argsort(fav_arr)[-5:]
-    med_sl = float(np.percentile(adv_arr[top_5_tr], 75)) * 1.05
-    med_tp = float(np.median(fav_arr[top_5_tr])) * 0.85
+    # 70%-85% विन-रेट के लिए 80% मैचों का सुरक्षित SL और 70% मैचों तक आसानी से पहुँचने वाला तेज़ TP
+    safe_sl = float(np.percentile(adv_arr, 80)) * 1.05
+    fast_tp = float(np.percentile(fav_arr, 30)) * 0.90
 
-    sl_pct = max(0.45, min(med_sl, 1.40))
-    raw_tp = max(sl_pct * min_rr_ratio, med_tp)
-    target_pct = min(raw_tp, sl_pct * 3.0)
+    sl_pct = max(0.65, min(safe_sl, 1.80))
+    raw_tp = max(sl_pct * min_rr_ratio, fast_tp)
+    target_pct = min(raw_tp, sl_pct * 1.85)
     actual_rr = target_pct / sl_pct
 
-    # 2. सभी 10 मैचों (7 Train + 3 OOS Test) का अलग-अलग परिणाम जांचना
-    total_wins, train_wins, oos_wins = 0, 0, 0
+    total_wins, oos_wins = 0, 0
     win_candles = list()
     matches_info = list()
 
-    # डिस्प्ले के लिए मूल समानता (Similarity) क्रम में दिखाना
     oos_set = set(oos_indices)
     for rank, o_idx in enumerate(top_orig_indices):
         m_entry = float(ohlc_values[o_idx + total_seq - 1, 3])
@@ -137,8 +133,6 @@ def evaluate_oos_direction(ohlc_values, df_index, top_orig_indices, total_seq, f
             win_candles.append(c_taken)
             if is_oos:
                 oos_wins += 1
-            else:
-                train_wins += 1
 
         mins = c_taken * 15
         time_str = f"{c_taken}c ({mins//60}h {mins%60}m)"
@@ -157,7 +151,6 @@ def evaluate_oos_direction(ohlc_values, df_index, top_orig_indices, total_seq, f
     avg_win_c = int(round(np.mean(win_candles))) if win_candles else 0
 
     return overall_wr, oos_wr, total_wins, oos_wins, sl_pct, target_pct, actual_rr, avg_win_c, matches_info
-
 def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_pct, min_vol_ratio, future_candles, stats):
     pattern_length = 5
     total_seq = 6
@@ -273,12 +266,10 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     if len(top_orig_indices) < sample_matches:
         return None
 
-    # सीधे (Breakout) और उल्टे (Trap Reversal) दोनों का Out-of-Sample मूल्यांकन
     direct_is_buy = (raw_dir == "BUY")
     d_res = evaluate_oos_direction(ohlc_values, df.index, top_orig_indices, total_seq, future_candles, direct_is_buy, min_rr_ratio)
     r_res = evaluate_oos_direction(ohlc_values, df.index, top_orig_indices, total_seq, future_candles, not direct_is_buy, min_rr_ratio)
 
-    # दोनों में से जिसका OOS विन-रेट और कुल विन-रेट बेहतर हो, उसे चुनना
     d_key = (d_res[1], d_res[0])
     r_key = (r_res[1], r_res[0])
 
@@ -293,17 +284,19 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
         final_dir = "BUY" if is_buy_zone else "SELL"
         setup_type = f"TRAP REVERSAL ➔ {final_dir} (Opposite)"
 
+    is_trade_ready = (overall_wr >= required_win_rate) and (oos_wins >= 2)
     best_o_idx = top_orig_indices[0]
     best_d_idx = top_dist_indices[0]
     exactness_pct = max(0.0, (1.0 - (float(distances[best_d_idx]) / 7.5)) * 100.0)
-    combined_score = (oos_wr * 2.0) + (overall_wr * 1.5) + exactness_pct + (vol_ratio * 5.0)
+    combined_score = (oos_wr * 2.5) + (overall_wr * 2.0) + exactness_pct + (vol_ratio * 5.0)
 
     return {
         'ticker': ticker, 'score': combined_score, 'current_df': curr_seq_df,
         'hist_df': df.iloc[best_o_idx : best_o_idx + total_seq + future_candles],
         'exactness': exactness_pct, 'vol_ratio': vol_ratio,
         'is_buy_zone': is_buy_zone, 'trade_dir': final_dir, 'setup_type': setup_type,
-        'break_level': break_level, 'candle_mode': candle_mode, 'avg_win_c': avg_win_c,
+        'is_trade_ready': is_trade_ready, 'break_level': break_level, 'candle_mode': candle_mode,
+        'avg_win_c': avg_win_c,
         'curr_start': curr_seq_df.index[0].strftime('%d %b %Y %H:%M'),
         'curr_end': curr_seq_df.index[-1].strftime('%d %b %Y %H:%M') + f" ({candle_mode})",
         'hist_start': df.index[best_o_idx].strftime('%d %b %Y %H:%M'),
@@ -314,7 +307,7 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
         'oos_wins': oos_wins, 'oos_wr': oos_wr, 'matches_info': matches_info
     }
 
-def run_crypto_scanner(required_win_rate=70.0, min_rr_ratio=2.0, min_range_pct=0.25, min_vol_ratio=0.75, future_candles=48):
+def run_crypto_scanner(required_win_rate=70.0, min_rr_ratio=1.3, min_range_pct=0.25, min_vol_ratio=0.75, future_candles=48):
     raw_data = yf.download(
         tickers=CRYPTO_PAIRS,
         period="60d",
@@ -338,8 +331,7 @@ def run_crypto_scanner(required_win_rate=70.0, min_rr_ratio=2.0, min_range_pct=0
                 min_rr_ratio, min_range_pct, min_vol_ratio, future_candles, stats
             )
             if res is not None:
-                # मुख्य पास-लिस्ट के लिए कुल विन-रेट >= required_win_rate और OOS में कम से कम 2/3 (67%) जीत अनिवार्य
-                if res['win_rate'] >= required_win_rate and res['oos_wins'] >= 2:
+                if res['is_trade_ready']:
                     passed_coins.append(res)
                 else:
                     watchlist_coins.append(res)
@@ -349,4 +341,3 @@ def run_crypto_scanner(required_win_rate=70.0, min_rr_ratio=2.0, min_range_pct=0
     passed_coins.sort(key=lambda x: x['score'], reverse=True)
     watchlist_coins.sort(key=lambda x: x['score'], reverse=True)
     return passed_coins, watchlist_coins, stats
-
