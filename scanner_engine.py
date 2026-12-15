@@ -108,7 +108,7 @@ def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0
         auto_adjust=True
     )
 
-    passed_coins = []
+    passed_coins = list()
     for ticker in CRYPTO_PAIRS:
         try:
             if ticker not in raw_data.columns.get_level_values(0):
@@ -209,6 +209,6 @@ def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0
             distances = np.linalg.norm(hist_vecs - current_vec, axis=1)
             sorted_order = np.argsort(distances)
 
-            top_orig_indices, top_dist_indices = [], []
+            top_orig_indices, top_dist_indices = list(), list()
             for s_i in sorted_order:
                 o_idx = int(orig_positions[s_i])
