@@ -29,16 +29,13 @@ def check_breakout_confirmation(pat_ohlc, live_candle):
 
     is_prev_red = prev_close < prev_open
     is_prev_green = prev_close > prev_open
-
     is_curr_green = curr_close > curr_open
     is_curr_red = curr_close < curr_open
 
     if is_prev_red and is_curr_green and curr_high > prev_high:
         return "BUY", float(prev_high)
-
     if is_prev_green and is_curr_red and curr_low < prev_low:
         return "SELL", float(prev_low)
-
     return None, None
 
 def build_enriched_vectors(windows_ohlc, windows_vol, macro_12h, macro_24h):
@@ -73,7 +70,7 @@ def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
     sl_price = entry_p * (1 - sl_pct / 100.0) if is_buy else entry_p * (1 + sl_pct / 100.0)
     tp_price = entry_p * (1 + target_pct / 100.0) if is_buy else entry_p * (1 - target_pct / 100.0)
 
-    for candle in fut_ohlc:
+    for idx, candle in enumerate(fut_ohlc, start=1):
         c_open, c_high, c_low, c_close = candle
         hit_sl = (is_buy and c_low <= sl_price) or (not is_buy and c_high >= sl_price)
         hit_tp = (is_buy and c_high >= tp_price) or (not is_buy and c_low <= tp_price)
@@ -81,15 +78,85 @@ def check_real_trade_outcome(fut_ohlc, entry_p, is_buy, sl_pct, target_pct):
         if hit_sl and hit_tp:
             is_bullish = c_close >= c_open
             if is_buy:
-                return (True, "TP Hit (Same-Candle Bullish)") if is_bullish else (False, "SL Hit (Same-Candle Bearish)")
+                return (True, "TP Hit (Same-Candle)", idx) if is_bullish else (False, "SL Hit (Same-Candle)", idx)
             else:
-                return (True, "TP Hit (Same-Candle Bearish)") if not is_bullish else (False, "SL Hit (Same-Candle Bullish)")
+                return (True, "TP Hit (Same-Candle)", idx) if not is_bullish else (False, "SL Hit (Same-Candle)", idx)
         elif hit_sl:
-            return False, "SL Hit"
+            return False, "SL Hit", idx
         elif hit_tp:
-            return True, "TP Hit"
+            return True, "TP Hit", idx
 
-    return False, "Time Out"
+    return False, "Time Out", len(fut_ohlc)
+
+def evaluate_oos_direction(ohlc_values, df_index, top_orig_indices, total_seq, future_candles, is_buy_side, min_rr_ratio):
+    """
+    Out-of-Sample (OOS) मूल्यांकन:
+    - पुराने 7 मैचों (Train) से Median SL और TP निकाला जाएगा।
+    - सबसे ताज़ा 3 मैचों (OOS Test) पर उसकी असली परीक्षा होगी।
+    """
+    # समय के अनुसार क्रमबद्ध करें ताकि सबसे ताज़ा 3 मैच अलग हो सकें
+    chrono_indices = sorted(top_orig_indices)
+    train_indices = chrono_indices[:7]
+    oos_indices = chrono_indices[7:]
+
+    # 1. केवल 7 पुराने (Train) मैचों से SL और TP तय करना
+    tr_fav, tr_adv = list(), list()
+    for o_idx in train_indices:
+        m_entry = float(ohlc_values[o_idx + total_seq - 1, 3])
+        fut = ohlc_values[o_idx + total_seq : o_idx + total_seq + future_candles]
+        mfe, mae = measure_excursions(fut, m_entry, is_buy_side)
+        tr_fav.append(mfe)
+        tr_adv.append(mae)
+
+    fav_arr, adv_arr = np.array(tr_fav), np.array(tr_adv)
+    top_5_tr = np.argsort(fav_arr)[-5:]
+    med_sl = float(np.percentile(adv_arr[top_5_tr], 75)) * 1.05
+    med_tp = float(np.median(fav_arr[top_5_tr])) * 0.85
+
+    sl_pct = max(0.45, min(med_sl, 1.40))
+    raw_tp = max(sl_pct * min_rr_ratio, med_tp)
+    target_pct = min(raw_tp, sl_pct * 3.0)
+    actual_rr = target_pct / sl_pct
+
+    # 2. सभी 10 मैचों (7 Train + 3 OOS Test) का अलग-अलग परिणाम जांचना
+    total_wins, train_wins, oos_wins = 0, 0, 0
+    win_candles = list()
+    matches_info = list()
+
+    # डिस्प्ले के लिए मूल समानता (Similarity) क्रम में दिखाना
+    oos_set = set(oos_indices)
+    for rank, o_idx in enumerate(top_orig_indices):
+        m_entry = float(ohlc_values[o_idx + total_seq - 1, 3])
+        fut = ohlc_values[o_idx + total_seq : o_idx + total_seq + future_candles]
+        mfe, mae = measure_excursions(fut, m_entry, is_buy_side)
+        is_win, out_txt, c_taken = check_real_trade_outcome(fut, m_entry, is_buy_side, sl_pct, target_pct)
+        is_oos = o_idx in oos_set
+
+        if is_win:
+            total_wins += 1
+            win_candles.append(c_taken)
+            if is_oos:
+                oos_wins += 1
+            else:
+                train_wins += 1
+
+        mins = c_taken * 15
+        time_str = f"{c_taken}c ({mins//60}h {mins%60}m)"
+        matches_info.append({
+            'Rank': f"#{rank + 1:02d}",
+            'Sample Type': "🧪 OOS TEST (New)" if is_oos else "📘 Train (Old)",
+            'Pattern Time (IST)': df_index[o_idx + total_seq - 1].strftime('%d %b %H:%M'),
+            'Outcome': f"✅ {out_txt}" if is_win else f"❌ {out_txt}",
+            'Time Taken': time_str,
+            'Max Fav': f"+{mfe:.2f}%",
+            'Max Adv': f"-{mae:.2f}%"
+        })
+
+    overall_wr = (total_wins / len(top_orig_indices)) * 100.0
+    oos_wr = (oos_wins / len(oos_indices)) * 100.0
+    avg_win_c = int(round(np.mean(win_candles))) if win_candles else 0
+
+    return overall_wr, oos_wr, total_wins, oos_wins, sl_pct, target_pct, actual_rr, avg_win_c, matches_info
 
 def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_pct, min_vol_ratio, future_candles, stats):
     pattern_length = 5
@@ -112,23 +179,22 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     ts_ns = ((df.index.tz_convert('UTC') - pd.Timestamp('1970-01-01', tz='UTC')) // pd.Timedelta('1s')).to_numpy(dtype=np.int64)
     live_price = float(ohlc_values[-1, 3])
 
-    # 1. पहले चलती हुई लाइव कैंडल पर चेक करें; न हो तो ठीक पहले बंद हुई कैंडल पर चेक करें
     curr_seq_ohlc = ohlc_values[-total_seq:]
     curr_seq_vol = vol_values[-total_seq:]
     curr_seq_ts = ts_ns[-total_seq:]
     curr_seq_df = df.iloc[-total_seq:]
     candle_mode = "LIVE"
 
-    trade_dir, break_level = check_breakout_confirmation(curr_seq_ohlc[:pattern_length], curr_seq_ohlc[-1])
-    if trade_dir is None:
+    raw_dir, break_level = check_breakout_confirmation(curr_seq_ohlc[:pattern_length], curr_seq_ohlc[-1])
+    if raw_dir is None:
         curr_seq_ohlc = ohlc_values[-(total_seq + 1):-1]
         curr_seq_vol = vol_values[-(total_seq + 1):-1]
         curr_seq_ts = ts_ns[-(total_seq + 1):-1]
         curr_seq_df = df.iloc[-(total_seq + 1):-1]
         candle_mode = "CLOSED"
-        trade_dir, break_level = check_breakout_confirmation(curr_seq_ohlc[:pattern_length], curr_seq_ohlc[-1])
+        raw_dir, break_level = check_breakout_confirmation(curr_seq_ohlc[:pattern_length], curr_seq_ohlc[-1])
 
-    if trade_dir is None:
+    if raw_dir is None:
         return None
 
     if (curr_seq_ts[-1] - curr_seq_ts[0]) != (total_seq - 1) * 900:
@@ -138,14 +204,10 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     curr_pat_ohlc = curr_seq_ohlc[:pattern_length]
     curr_pat_vol = curr_seq_vol[:pattern_length]
     curr_conf_candle = curr_seq_ohlc[-1]
-    is_buy_zone = (trade_dir == "BUY")
 
     vol_ratio = float(np.mean(curr_pat_vol) / max(np.mean(vol_values[-105:-1]), 1e-8))
     if vol_ratio < (min_vol_ratio * 0.40):
         return None
-
-    curr_avg_price = float(np.mean(curr_pat_ohlc))
-    curr_dollar_vol = float(np.mean(curr_pat_vol) * curr_avg_price)
 
     c_high = float(np.max(curr_pat_ohlc[:, 1]))
     c_low = float(np.min(curr_pat_ohlc[:, 2]))
@@ -184,7 +246,7 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     if len(candidate_indices) < sample_matches:
         return None
 
-    confirmed_sub = [idx for idx in candidate_indices if check_breakout_confirmation(all_seq_ohlc[idx, :pattern_length, :], all_seq_ohlc[idx, -1, :])[0] == trade_dir]
+    confirmed_sub = [idx for idx in candidate_indices if check_breakout_confirmation(all_seq_ohlc[idx, :pattern_length, :], all_seq_ohlc[idx, -1, :])[0] == raw_dir]
     if len(confirmed_sub) < sample_matches:
         return None
 
@@ -211,62 +273,48 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     if len(top_orig_indices) < sample_matches:
         return None
 
-    fav_moves, adv_moves = list(), list()
-    for o_idx in top_orig_indices:
-        m_entry = float(ohlc_values[o_idx + total_seq - 1, 3])
-        fut = ohlc_values[o_idx + total_seq : o_idx + total_seq + future_candles]
-        mfe, mae = measure_excursions(fut, m_entry, is_buy_zone)
-        fav_moves.append(mfe)
-        adv_moves.append(mae)
+    # सीधे (Breakout) और उल्टे (Trap Reversal) दोनों का Out-of-Sample मूल्यांकन
+    direct_is_buy = (raw_dir == "BUY")
+    d_res = evaluate_oos_direction(ohlc_values, df.index, top_orig_indices, total_seq, future_candles, direct_is_buy, min_rr_ratio)
+    r_res = evaluate_oos_direction(ohlc_values, df.index, top_orig_indices, total_seq, future_candles, not direct_is_buy, min_rr_ratio)
 
-    fav_arr, adv_arr = np.array(fav_moves), np.array(adv_moves)
-    best_6_idx = np.argsort(fav_arr)[-6:]
-    majority_tp_pct = float(np.mean(fav_arr[best_6_idx])) * 0.85
-    majority_sl_pct = float(np.median(adv_arr[best_6_idx])) * 1.15
+    # दोनों में से जिसका OOS विन-रेट और कुल विन-रेट बेहतर हो, उसे चुनना
+    d_key = (d_res[1], d_res[0])
+    r_key = (r_res[1], r_res[0])
 
-    sl_pct = max(0.45, min(majority_sl_pct, 1.80))
-    target_pct = max(sl_pct * min_rr_ratio, min(majority_tp_pct, 6.0))
-    actual_rr = target_pct / sl_pct
+    if d_key >= r_key:
+        overall_wr, oos_wr, wins, oos_wins, sl_pct, target_pct, actual_rr, avg_win_c, matches_info = d_res
+        is_buy_zone = direct_is_buy
+        final_dir = raw_dir
+        setup_type = f"DIRECT {raw_dir} (Breakout)"
+    else:
+        overall_wr, oos_wr, wins, oos_wins, sl_pct, target_pct, actual_rr, avg_win_c, matches_info = r_res
+        is_buy_zone = not direct_is_buy
+        final_dir = "BUY" if is_buy_zone else "SELL"
+        setup_type = f"TRAP REVERSAL ➔ {final_dir} (Opposite)"
 
-    wins = 0
-    matches_info = list()
-    for rank, o_idx in enumerate(top_orig_indices):
-        m_entry = float(ohlc_values[o_idx + total_seq - 1, 3])
-        fut = ohlc_values[o_idx + total_seq : o_idx + total_seq + future_candles]
-        is_win, out_txt = check_real_trade_outcome(fut, m_entry, is_buy_zone, sl_pct, target_pct)
-        if is_win:
-            wins += 1
-        matches_info.append({
-            'Rank': f"#{rank + 1:02d}",
-            'Start (IST)': df.index[o_idx].strftime('%d %b %Y %H:%M'),
-            'End (IST)': df.index[o_idx + total_seq - 1].strftime('%d %b %Y %H:%M'),
-            'Outcome': f"✅ {out_txt}" if is_win else f"❌ {out_txt}",
-            'Max Profit': f"+{fav_moves[rank]:.2f}%",
-            'Max Drawdown': f"-{adv_moves[rank]:.2f}%"
-        })
-
-    win_rate = (wins / sample_matches) * 100.0
     best_o_idx = top_orig_indices[0]
     best_d_idx = top_dist_indices[0]
     exactness_pct = max(0.0, (1.0 - (float(distances[best_d_idx]) / 7.5)) * 100.0)
-    combined_score = (win_rate * 2.0) + exactness_pct + (vol_ratio * 5.0) + (actual_rr * 4.0)
+    combined_score = (oos_wr * 2.0) + (overall_wr * 1.5) + exactness_pct + (vol_ratio * 5.0)
 
     return {
         'ticker': ticker, 'score': combined_score, 'current_df': curr_seq_df,
         'hist_df': df.iloc[best_o_idx : best_o_idx + total_seq + future_candles],
-        'exactness': exactness_pct, 'vol_ratio': vol_ratio, 'dollar_vol': curr_dollar_vol,
-        'is_buy_zone': is_buy_zone, 'trade_dir': trade_dir, 'break_level': break_level,
-        'candle_mode': candle_mode,
+        'exactness': exactness_pct, 'vol_ratio': vol_ratio,
+        'is_buy_zone': is_buy_zone, 'trade_dir': final_dir, 'setup_type': setup_type,
+        'break_level': break_level, 'candle_mode': candle_mode, 'avg_win_c': avg_win_c,
         'curr_start': curr_seq_df.index[0].strftime('%d %b %Y %H:%M'),
         'curr_end': curr_seq_df.index[-1].strftime('%d %b %Y %H:%M') + f" ({candle_mode})",
         'hist_start': df.index[best_o_idx].strftime('%d %b %Y %H:%M'),
         'hist_end': df.index[best_o_idx + total_seq - 1].strftime('%d %b %Y %H:%M'),
         'entry_price': entry_close, 'live_price': live_price,
         'sl_pct': sl_pct, 'target_pct': target_pct, 'actual_rr': actual_rr,
-        'real_wins': wins, 'win_rate': win_rate, 'matches_info': matches_info
+        'real_wins': wins, 'sample_count': sample_matches, 'win_rate': overall_wr,
+        'oos_wins': oos_wins, 'oos_wr': oos_wr, 'matches_info': matches_info
     }
 
-def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0.25, min_vol_ratio=0.75, future_candles=48):
+def run_crypto_scanner(required_win_rate=70.0, min_rr_ratio=2.0, min_range_pct=0.25, min_vol_ratio=0.75, future_candles=48):
     raw_data = yf.download(
         tickers=CRYPTO_PAIRS,
         period="60d",
@@ -290,7 +338,8 @@ def run_crypto_scanner(required_win_rate=60.0, min_rr_ratio=2.0, min_range_pct=0
                 min_rr_ratio, min_range_pct, min_vol_ratio, future_candles, stats
             )
             if res is not None:
-                if res['win_rate'] >= required_win_rate:
+                # मुख्य पास-लिस्ट के लिए कुल विन-रेट >= required_win_rate और OOS में कम से कम 2/3 (67%) जीत अनिवार्य
+                if res['win_rate'] >= required_win_rate and res['oos_wins'] >= 2:
                     passed_coins.append(res)
                 else:
                     watchlist_coins.append(res)
