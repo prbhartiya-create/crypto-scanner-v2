@@ -18,9 +18,10 @@ with st.sidebar:
     min_rr_ratio = st.slider("Min Risk-Reward (1 : X)", 1.5, 4.0, 2.0, step=0.5)
     min_range_pct = st.number_input("Min 5-Candle Range (%)", value=0.30, step=0.05)
     min_vol_ratio = st.number_input("Min Volume Ratio (x)", value=0.85, step=0.05)
+    window_options = (24, 48, 72)
     future_candles = st.selectbox(
         "Future Check Window",
-,
+        window_options,
         index=1,
         format_func=lambda x: f"{x} Candles ({x*15//60} Hours)"
     )
@@ -91,7 +92,7 @@ if results is not None:
 
         if len(results) > 1:
             st.subheader("📌 All Confirmed Setups Summary (60%+ Win Rate)")
-            all_rows = []
+            all_rows = list()
             for item in results:
                 sl_p = item['entry_price'] * (1 - item['sl_pct']/100) if item['is_buy_zone'] else item['entry_price'] * (1 + item['sl_pct']/100)
                 tp_p = item['entry_price'] * (1 + item['target_pct']/100) if item['is_buy_zone'] else item['entry_price'] * (1 - item['target_pct']/100)
