@@ -23,23 +23,29 @@ CRYPTO_PAIRS = [
     "RPL-USD", "ANKR-USD", "BAT-USD", "OMG-USD", "ICX-USD", "SC-USD", "RVN-USD", "HOT2682-USD"
 ]
 
-def check_breakout_confirmation(pat_ohlc, conf_candle):
-    c_open, c_high, c_low, c_close = conf_candle
-    is_conf_green = c_close > c_open
-    is_conf_red = c_close < c_open
+def check_breakout_confirmation(pat_ohlc, live_candle):
+    """
+    नया नियम:
+    - चलती हुई लाइव कैंडल (6वीं) का रंग ठीक पिछले (5वें) कैंडल से अलग होना चाहिए।
+    - BUY: 5वां कैंडल लाल हो + 6वां लाइव कैंडल हरा होकर 5वें कैंडल का High तोड़े।
+    - SELL: 5वां कैंडल हरा हो + 6वां लाइव कैंडल लाल होकर 5वें कैंडल का Low तोड़े।
+    """
+    prev_open, prev_high, prev_low, prev_close = pat_ohlc[-1]
+    curr_open, curr_high, curr_low, curr_close = live_candle
 
-    red_candles = pat_ohlc[pat_ohlc[:, 3] < pat_ohlc[:, 0]]
-    green_candles = pat_ohlc[pat_ohlc[:, 3] > pat_ohlc[:, 0]]
+    is_prev_red = prev_close < prev_open
+    is_prev_green = prev_close > prev_open
 
-    if is_conf_green and len(red_candles) > 0:
-        last_red_high = float(red_candles[-1, 1])
-        if c_high > last_red_high:
-            return "BUY", last_red_high
+    is_curr_green = curr_close > curr_open
+    is_curr_red = curr_close < curr_open
 
-    if is_conf_red and len(green_candles) > 0:
-        last_green_low = float(green_candles[-1, 2])
-        if c_low < last_green_low:
-            return "SELL", last_green_low
+    # BUY: पिछला (5वां) लाल हो + चलती हुई लाइव कैंडल हरी होकर उसका High तोड़े
+    if is_prev_red and is_curr_green and curr_high > prev_high:
+        return "BUY", float(prev_high)
+
+    # SELL: पिछला (5वां) हरा हो + चलती हुई लाइव कैंडल लाल होकर उसका Low तोड़े
+    if is_prev_green and is_curr_red and curr_low < prev_low:
+        return "SELL", float(prev_low)
 
     return None, None
 
@@ -111,25 +117,28 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     ts_ns = df.index.view('int64') // 10**9
     live_price = float(ohlc_values[-1, 3])
 
-    curr_seq_ohlc = ohlc_values[-(total_seq + 1):-1]
-    curr_seq_vol = vol_values[-(total_seq + 1):-1]
-    curr_seq_ts = ts_ns[-(total_seq + 1):-1]
-    curr_seq_df = df.iloc[-(total_seq + 1):-1]
+    # केवल पिछले 5 बंद कैंडल्स + 1 चलती हुई लाइव कैंडल (कुल 6 कैंडल्स)
+    curr_seq_ohlc = ohlc_values[-total_seq:]
+    curr_seq_vol = vol_values[-total_seq:]
+    curr_seq_ts = ts_ns[-total_seq:]
+    curr_seq_df = df.iloc[-total_seq:]
 
     if (curr_seq_ts[-1] - curr_seq_ts[0]) != (total_seq - 1) * 900:
         return None
 
     curr_pat_ohlc = curr_seq_ohlc[:pattern_length]
     curr_pat_vol = curr_seq_vol[:pattern_length]
-    curr_conf_candle = curr_seq_ohlc[-1]
+    curr_live_candle = curr_seq_ohlc[-1]
 
-    trade_dir, break_level = check_breakout_confirmation(curr_pat_ohlc, curr_conf_candle)
+    # चलती हुई 6वीं लाइव कैंडल पर नियम जांचें
+    trade_dir, break_level = check_breakout_confirmation(curr_pat_ohlc, curr_live_candle)
     if trade_dir is None:
         return None
     is_buy_zone = (trade_dir == "BUY")
 
-    vol_ratio = float(np.mean(curr_seq_vol) / max(np.mean(vol_values[-105:-1]), 1e-8))
-    if vol_ratio < min_vol_ratio:
+    # वॉल्यूम औसत की तुलना पिछले 5 बंद कैंडल्स पर करें (क्योंकि लाइव कैंडल अभी अधूरी है)
+    vol_ratio = float(np.mean(curr_pat_vol) / max(np.mean(vol_values[-105:-1]), 1e-8))
+    if vol_ratio < (min_vol_ratio * 0.75):
         return None
 
     curr_avg_price = float(np.mean(curr_pat_ohlc))
@@ -139,13 +148,13 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
 
     c_high = float(np.max(curr_pat_ohlc[:, 1]))
     c_low = float(np.min(curr_pat_ohlc[:, 2]))
-    entry_close = float(curr_conf_candle[3])
+    entry_close = float(curr_live_candle[3])
     range_pct = ((c_high - c_low) / max(c_low, 1e-8)) * 100.0
-    if range_pct < min_range_pct:
+    if range_pct < (min_range_pct * 0.80):
         return None
 
-    curr_m12 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 49), 3]) / ohlc_values[-(total_seq + 49), 3]) * 100.0
-    curr_m24 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 97), 3]) / ohlc_values[-(total_seq + 97), 3]) * 100.0
+    curr_m12 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 48), 3]) / ohlc_values[-(total_seq + 48), 3]) * 100.0
+    curr_m24 = ((curr_pat_ohlc[-1, 3] - ohlc_values[-(total_seq + 96), 3]) / ohlc_values[-(total_seq + 96), 3]) * 100.0
 
     current_vec = build_enriched_vectors(
         curr_pat_ohlc[np.newaxis, :, :],
@@ -168,12 +177,12 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
     h_highs = np.max(pat_only_ohlc[:, :, 1], axis=1)
     h_lows = np.min(pat_only_ohlc[:, :, 2], axis=1)
     h_ranges = ((h_highs - h_lows) / np.where(h_lows == 0, 1e-8, h_lows)) * 100.0
-    range_mask = (h_ranges >= min_range_pct)
+    range_mask = (h_ranges >= (min_range_pct * 0.80))
 
     h_avg_prices = np.mean(pat_only_ohlc, axis=(1, 2))
     h_dollar_vols = np.mean(all_seq_vol[:, :pattern_length], axis=1) * h_avg_prices
     dvol_ratio = h_dollar_vols / curr_dollar_vol
-    dvol_mask = (dvol_ratio >= 0.35) & (dvol_ratio <= 3.0)
+    dvol_mask = (dvol_ratio >= 0.20) & (dvol_ratio <= 5.0)
 
     candidate_indices = np.where(no_gap_mask & range_mask & dvol_mask)[0]
     if len(candidate_indices) < sample_matches:
@@ -255,7 +264,7 @@ def analyze_single_coin(df, ticker, required_win_rate, min_rr_ratio, min_range_p
         'exactness': exactness_pct, 'vol_ratio': vol_ratio, 'dollar_vol': curr_dollar_vol,
         'is_buy_zone': is_buy_zone, 'trade_dir': trade_dir, 'break_level': break_level,
         'curr_start': curr_seq_df.index[0].strftime('%d %b %Y %H:%M'),
-        'curr_end': curr_seq_df.index[-1].strftime('%d %b %Y %H:%M'),
+        'curr_end': curr_seq_df.index[-1].strftime('%d %b %Y %H:%M') + " (LIVE)",
         'hist_start': df.index[best_o_idx].strftime('%d %b %Y %H:%M'),
         'hist_end': df.index[best_o_idx + total_seq - 1].strftime('%d %b %Y %H:%M'),
         'entry_price': entry_close, 'live_price': live_price,
