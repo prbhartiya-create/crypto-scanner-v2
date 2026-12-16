@@ -2,133 +2,98 @@ import streamlit as st
 import pandas as pd
 import matplotlib.pyplot as plt
 import mplfinance as mpf
-from scanner_engine import run_crypto_scanner
+from datetime import datetime
+from scanner_engine import analyze_96_candle_blocks
 
-st.set_page_config(page_title="Trade-Ready OOS Crypto Scanner", layout="wide")
-st.title("🎯 Trade-Ready Out-of-Sample Crypto Scanner (70%–90% Win Rate)")
-st.caption("Fast 1:1.3–1.8 RR • 7-Train / 3-OOS Test Validation • Trade-Ready Filter")
+st.set_page_config(page_title="BTC / ETH / SOL / XAUT - 96 Candle & Relative Analyzer", layout="wide")
+st.title("📊 BTC • ETH • SOL • XAUT — 96-Candle (24h) & Relative Reaction Analyzer")
+st.caption("60 Days 15m Data • Volume-Adjusted Price • 10-Train / 5-OOS Validation • Cross-Asset Relative Reaction")
 
 def fmt_p(val):
-    dec = 8 if val < 0.01 else (4 if val < 10 else 2)
-    return f"${val:.{dec}f}"
+    return f"${val:,.2f}"
 
-with st.sidebar:
-    st.header("⚙️ High Win-Rate Settings")
-    only_trade_ready = st.checkbox("✅ Show Only Trade-Ready Setups", value=False)
-    required_win_rate = st.slider("Min Overall Win Rate (%)", 60, 90, 70, step=10)
-    min_rr_ratio = st.slider("Min Risk-Reward (1 : X)", 1.2, 2.0, 1.3, step=0.1)
-    min_range_pct = st.number_input("Min 5-Candle Range (%)", value=0.25, step=0.05)
-    min_vol_ratio = st.number_input("Min Volume Ratio (x)", value=0.75, step=0.05)
-    window_options = (24, 48, 72)
-    future_candles = st.selectbox(
-        "Future Check Window",
-        window_options,
-        index=1,
-        format_func=lambda x: f"{x} Candles ({x*15//60} Hours)"
-    )
+if st.button("🚀 Analyze Last 96 Candles & Relative Reaction", type="primary", use_container_width=True):
+    with st.spinner("60 दिनों के 15m डेटा और चारों एसेट्स के आपसी तालमेल का विश्लेषण हो रहा है..."):
+        res_list, rel_analysis = analyze_96_candle_blocks(block_len=96, future_len=96, sample_matches=15)
+        st.session_state['block96_res'] = res_list
+        st.session_state['block96_rel'] = rel_analysis
+        st.session_state['block96_time'] = datetime.now().strftime("%Y-%m-%d %H:%M IST")
 
-if st.button("🔍 Scan 97 Pairs for Trade-Ready Setups", type="primary", use_container_width=True):
-    with st.spinner("Running 7-Train / 3-OOS High Win-Rate Scan across 97 pairs..."):
-        passed, watchlist, stats = run_crypto_scanner(
-            required_win_rate=required_win_rate,
-            min_rr_ratio=min_rr_ratio,
-            min_range_pct=min_range_pct,
-            min_vol_ratio=min_vol_ratio,
-            future_candles=future_candles
-        )
-        st.session_state['scan_passed_v4'] = passed
-        st.session_state['scan_watch_v4'] = watchlist
-        st.session_state['scan_stats_v4'] = stats
-        st.session_state['scan_fut_v4'] = future_candles
+res_list = st.session_state.get('block96_res', None)
+rel_analysis = st.session_state.get('block96_rel', None)
+scan_time = st.session_state.get('block96_time', "")
 
-passed = st.session_state.get('scan_passed_v4', None)
-watchlist = st.session_state.get('scan_watch_v4', list())
-stats = st.session_state.get('scan_stats_v4', None)
-used_fut = st.session_state.get('scan_fut_v4', future_candles)
+if res_list is not None:
+    st.caption(f"🕒 **Last Updated:** {scan_time} | **Analyzed Window:** Last 96 Closed Candles (24 Hours)")
 
-if stats is not None:
-    st.caption(
-        f"📊 **Scan Summary:** Active Data: {stats.get('valid_data', 0)} coins | "
-        f"Pattern Matched: {stats.get('breakout_found', 0)} coins | "
-        f"✅ **TRADE-READY ({required_win_rate}%+ Total & 2/3+ OOS): {len(passed)} coins**"
-    )
+    # 1. चारों का Relative Reaction (आपसी तालमेल) सेक्शन
+    if rel_analysis is not None:
+        st.subheader("🔄 Cross-Asset Relative Reaction (BTC • ETH • SOL • XAUT)")
+        st.info(f"**Market Regime (24h Money Flow):** {rel_analysis['regime']}")
+        col_rel1, col_rel2 = st.columns([2.2, 1])
+        with col_rel1:
+            st.dataframe(pd.DataFrame(rel_analysis['table']), use_container_width=True, hide_index=True)
+        with col_rel2:
+            st.caption("**96-Candle Return Correlation Matrix**")
+            st.dataframe(rel_analysis['corr_matrix'], use_container_width=True)
 
-if passed is not None:
-    if only_trade_ready:
-        display_list = passed
+    if len(res_list) == 0:
+        st.error("⚠️ डेटा लोड करने में समस्या आई। कृपया थोड़ी देर बाद पुनः प्रयास करें।")
     else:
-        display_list = passed + watchlist
+        summary_rows = list()
+        for r in res_list:
+            ep = r['entry_price']
+            sl_p = ep * (1 - r['sl_pct']/100) if r['is_buy'] else ep * (1 + r['sl_pct']/100)
+            tp_p = ep * (1 + r['target_pct']/100) if r['is_buy'] else ep * (1 - r['target_pct']/100)
+            summary_rows.append({
+                'Coin': r['ticker'],
+                'Next 24h Forecast': r['direction'],
+                'OOS (New 5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)",
+                'Total Win (15)': f"{r['overall_wr']:.0f}% ({r['total_wins']}/15)",
+                'Entry (Last Close)': fmt_p(ep),
+                'Safe SL': f"{fmt_p(sl_p)} ({r['sl_pct']:.2f}%)",
+                'Target TP': f"{fmt_p(tp_p)} ({r['target_pct']:.2f}%)",
+                'R:R': f"1:{r['actual_rr']:.2f}",
+                'Avg Time': f"{r['avg_win_c']}c (~{r['avg_win_c']*15//60}h)",
+                'Pattern Match': f"{r['similarity']:.1f}%"
+            })
+        st.subheader("📌 अगले 96 कैंडल्स (24 घंटे) का संभावित परिणाम")
+        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
 
-    if len(passed) > 0:
-        st.success(f"🎉 **{len(passed)} TRADE-READY सेटअप** मिले हैं जिन्होंने {required_win_rate}%+ कुल विन-रेट और 2/3+ OOS परीक्षा दोनों पास किए हैं!")
-    elif len(watchlist) > 0:
-        st.warning(f"⚠️ अभी {required_win_rate}%+ वाला कोई Trade-Ready कॉइन नहीं मिला (नीचे {len(watchlist)} Watchlist कॉइन्स दिखाए गए हैं):")
+        tabs = st.tabs([f"🪙 {r['ticker']} ({'🟢 BUY' if r['is_buy'] else '🔴 SELL'})" for r in res_list])
 
-    if len(display_list) > 0:
-        coin_names = [
-            f"{'✅ TRADE-READY' if r.get('is_trade_ready') else '⚠️ WATCHLIST'} | #{i+1} {r.get('ticker')} | {r.get('setup_type')} | OOS: {r.get('oos_wins', 0)}/3 | Total: {r.get('win_rate', 0):.0f}%"
-            for i, r in enumerate(display_list)
-        ]
-        selected_label = st.selectbox("📌 Select Coin to Inspect Chart & OOS Test Results:", coin_names)
-        sel_idx = coin_names.index(selected_label)
-        b = display_list[sel_idx]
+        for tab, b in zip(tabs, res_list):
+            with tab:
+                ep, lp = b['entry_price'], b['live_price']
+                if b['is_buy']:
+                    sl_price = ep * (1 - b['sl_pct'] / 100.0)
+                    tp_price = ep * (1 + b['target_pct'] / 100.0)
+                    st.success(f"### 🟢 {b['ticker']} संभावित परिणाम: **ऊपर की चाल (BUY)** | OOS: **{b['oos_wins']}/5 ({b['oos_wr']:.0f}%)** | Total: **{b['overall_wr']:.0f}%**")
+                else:
+                    sl_price = ep * (1 + b['sl_pct'] / 100.0)
+                    tp_price = ep * (1 - b['target_pct'] / 100.0)
+                    st.error(f"### 🔴 {b['ticker']} संभावित परिणाम: **नीचे की चाल (SELL)** | OOS: **{b['oos_wins']}/5 ({b['oos_wr']:.0f}%)** | Total: **{b['overall_wr']:.0f}%**")
 
-        ep, lp = b['entry_price'], b['live_price']
-        if b['is_buy_zone']:
-            sl_price = ep * (1 - b['sl_pct'] / 100.0)
-            tp_price = ep * (1 + b['target_pct'] / 100.0)
-            badge_icon = "🟢"
-        else:
-            sl_price = ep * (1 + b['sl_pct'] / 100.0)
-            tp_price = ep * (1 - b['target_pct'] / 100.0)
-            badge_icon = "🔴"
+                st.write(f"📅 **वर्तमान 96 कैंडल विंडो:** `{b['curr_start']}` से `{b['curr_end']}` | **सबसे सटीक ऐतिहासिक मैच:** `{b['hist_start']}` से `{b['hist_end']}`")
 
-        status_txt = "✅ TRADE-READY" if b.get('is_trade_ready') else "⚠️ WATCHLIST"
-        st.info(f"**{status_txt}** ➔ **{b['ticker']}**: {badge_icon} **{b['setup_type']}** | 🧪 OOS Pass: **{b.get('oos_wins', 0)}/3 ({b.get('oos_wr', 0):.0f}%)**")
+                c1, c2, c3, c4, c5 = st.columns(5)
+                c1.metric("OOS Test (New 5)", f"{b['oos_wr']:.0f}% ({b['oos_wins']}/5)", f"Total: {b['overall_wr']:.0f}% ({b['total_wins']}/15)")
+                c2.metric("Entry Price", fmt_p(ep), f"Live: {fmt_p(lp)}")
+                c3.metric("Stop Loss", fmt_p(sl_price), f"-{b['sl_pct']:.2f}% Risk", delta_color="inverse")
+                c4.metric(f"Target (1:{b['actual_rr']:.2f})", fmt_p(tp_price), f"+{b['target_pct']:.2f}% Target")
+                c5.metric("24h Avg Range", f"↑{b['avg_up_24h']:.2f}% / ↓{b['avg_dn_24h']:.2f}%", f"Vol Shift: {b['vol_ratio']:.2f}x")
 
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("OOS Test (Unseen 3)", f"{b.get('oos_wr', 0):.0f}% ({b.get('oos_wins', 0)}/3)", f"Total: {b['win_rate']:.0f}% ({b['real_wins']}/10)")
-        c2.metric("Entry Price", fmt_p(ep), f"Live: {fmt_p(lp)}")
-        c3.metric("Train Safe SL", fmt_p(sl_price), f"-{b['sl_pct']:.2f}% Risk", delta_color="inverse")
-        c4.metric(f"Fast TP (1:{b['actual_rr']:.2f})", fmt_p(tp_price), f"+{b['target_pct']:.2f}% Target")
-        c5.metric("Avg Win Time", f"~{b['avg_win_c']} Candles", f"Exact: {b['exactness']:.1f}%")
+                fig, axes = plt.subplots(2, 2, figsize=(16, 7), gridspec_kw={'height_ratios': [3, 1]})
+                mpf.plot(b['curr_df'], type='candle', volume=axes[1, 0], style='charles', ax=axes[0, 0], warn_too_much_data=200)
+                axes[0, 0].set_title(f"{b['ticker']} - Last 96 Candles (24h Volume-Price Pattern)")
 
-        fig, axes = plt.subplots(1, 2, figsize=(16, 5.5))
-        mpf.plot(b['current_df'], type='candle', style='charles', ax=axes[0], warn_too_much_data=100)
-        axes[0].axvline(x=4.5, color='orange', linestyle=':', linewidth=1.5, label='Trigger Candle')
-        axes[0].axhline(y=b['break_level'], color='purple', linestyle='--', linewidth=1.2, label='Broken High/Low')
-        axes[0].set_title(f"{b['ticker']} - Current Pattern ({b['candle_mode']})")
-        axes[0].legend()
+                mpf.plot(b['hist_df'], type='candle', volume=axes[1, 1], style='charles', ax=axes[0, 1], warn_too_much_data=200)
+                axes[0, 1].axvline(x=95.5, color='blue', linestyle='--', linewidth=1.8, label='96th Candle End (Forecast Start)')
+                axes[0, 1].set_title(f"{b['ticker']} - #1 Historical Match ({b['similarity']:.1f}%) + Next 96 Candles")
+                axes[0, 1].legend()
 
-        mpf.plot(b['hist_df'], type='candle', style='charles', ax=axes[1], warn_too_much_data=100)
-        axes[1].axvline(x=5.5, color='blue', linestyle='--', linewidth=1.5, label='Entry Point')
-        axes[1].set_title(f"{b['ticker']} - #1 Match ({b['exactness']:.2f}%) + Next {used_fut} Candles")
-        axes[1].legend()
+                plt.tight_layout()
+                st.pyplot(fig)
 
-        plt.tight_layout()
-        st.pyplot(fig)
-
-        st.subheader("📋 7-Train & 3-OOS Test Matches Breakdown")
-        st.dataframe(pd.DataFrame(b['matches_info']), use_container_width=True, hide_index=True)
-
-        if len(display_list) > 1:
-            st.subheader("📌 All Scanned Coins (Trade-Ready at Top)")
-            all_rows = list()
-            for item in display_list:
-                sl_p = item['entry_price'] * (1 - item['sl_pct']/100) if item['is_buy_zone'] else item['entry_price'] * (1 + item['sl_pct']/100)
-                tp_p = item['entry_price'] * (1 + item['target_pct']/100) if item['is_buy_zone'] else item['entry_price'] * (1 - item['target_pct']/100)
-                all_rows.append({
-                    'Status': '✅ TRADE-READY' if item.get('is_trade_ready') else '⚠️ WATCHLIST',
-                    'Coin': item['ticker'],
-                    'Best Strategy': item['setup_type'],
-                    'OOS (New 3)': f"{item.get('oos_wins', 0)}/3 ({item.get('oos_wr', 0):.0f}%)",
-                    'Total Win': f"{item['win_rate']:.0f}% ({item['real_wins']}/10)",
-                    'Avg Time': f"{item['avg_win_c']}c",
-                    'Entry': fmt_p(item['entry_price']),
-                    'SL': f"{fmt_p(sl_p)} ({item['sl_pct']:.2f}%)",
-                    'TP': f"{fmt_p(tp_p)} ({item['target_pct']:.2f}%)",
-                    'R:R': f"1:{item['actual_rr']:.2f}"
-                })
-            st.dataframe(pd.DataFrame(all_rows), use_container_width=True, hide_index=True)
-    else:
-        st.info("ℹ️ 'Show Only Trade-Ready Setups' चालू है और अभी कोई Trade-Ready कॉइन नहीं मिला। बाईं ओर से यह टिक हटाकर Watchlist कॉइन्स देख सकते हैं।")
+                st.subheader(f"📋 {b['ticker']} के पिछले 15 मिलते-जुलते 96-कैंडल ब्लॉक्स का इतिहास")
+                st.dataframe(pd.DataFrame(b['matches_info']), use_container_width=True, hide_index=True)
