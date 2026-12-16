@@ -87,12 +87,7 @@ def compute_relative_reaction(close_dict):
     corr = last_96.pct_change().dropna().corr()
     b24, x24, e24, s24 = float(r24.get('BTC-USD', 0)), float(r24.get('XAUT-USD', 0)), float(r24.get('ETH-USD', 0)), float(r24.get('SOL-USD', 0))
     regime = "RISK-ON (SOL/ETH Leading)" if (b24 > 0.5 and (e24 > b24 or s24 > b24) and x24 <= 0.5) else ("RISK-OFF (Money Moving to Gold/XAUT)" if (b24 < -0.5 and x24 > 0.2) else ("BTC DOMINANCE (Altcoins Lagging)" if (b24 > 0.5 and e24 < b24 and s24 < b24) else "MIXED / CONSOLIDATION"))
-    rows = list()
-    for c in TARGET_COINS:
-        if c not in r24: continue
-        vs_b, cb = float(r24[c]) - b24, float(corr.loc[c, 'BTC-USD']) if 'BTC-USD' in corr else 0.0
-        role = "Anchor (Benchmark)" if c == "BTC-USD" else (("Safe-Haven Hedge" if cb < 0 else "Moving With Crypto") if c == "XAUT-USD" else ("Outperformer (Leader)" if vs_b > 0.5 else ("Underperformer (Lagging)" if vs_b < -0.5 else "In-Line with BTC")))
-        rows.append({'Asset': c, '24h Move (96c)': f"{float(r24[c]):+.2f}%", 'Last 6h Move (24c)': f"{float(r6[c]):+.2f}%", 'Vs BTC (Alpha)': f"{vs_b:+.2f}%", 'Vs Gold (XAUT)': f"{float(r24[c])-x24:+.2f}%", 'BTC Sync (Corr)': f"{cb:+.2f}", 'Gold Sync (Corr)': f"{float(corr.loc[c, 'XAUT-USD']) if 'XAUT-USD' in corr else 0.0:+.2f}", 'Relative Role': role})
+    rows = [{'Asset': c, '24h Move (96c)': f"{float(r24[c]):+.2f}%", 'Last 6h Move (24c)': f"{float(r6[c]):+.2f}%", 'Vs BTC (Alpha)': f"{float(r24[c])-b24:+.2f}%", 'Vs Gold (XAUT)': f"{float(r24[c])-x24:+.2f}%", 'BTC Sync (Corr)': f"{float(corr.loc[c, 'BTC-USD']) if 'BTC-USD' in corr else 0.0:+.2f}", 'Gold Sync (Corr)': f"{float(corr.loc[c, 'XAUT-USD']) if 'XAUT-USD' in corr else 0.0:+.2f}", 'Relative Role': "Anchor" if c == "BTC-USD" else ("Safe-Haven" if c == "XAUT-USD" else ("Leader" if float(r24[c])-b24 > 0.5 else ("Lagging" if float(r24[c])-b24 < -0.5 else "In-Line")))} for c in TARGET_COINS if c in r24]
     return {'regime': regime, 'table': rows, 'corr_matrix': corr.round(2)}
 
 def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sample_matches=15):
