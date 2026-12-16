@@ -78,7 +78,6 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     overall_wr, oos_wr = (total_wins / len(top_orig_indices)) * 100.0, (oos_wins / len(oos_set)) * 100.0
     is_valid = (oos_wins >= 3 and overall_wr >= 45.0) or (oos_wins >= 4)
     return {'is_buy': is_buy, 'is_valid': is_valid, 'action_badge': "✅ VALID TRADE" if is_valid else "⛔ AVOID (Low Acc)", 'direction': "BUY (Bullish to Expiry)" if is_buy else "SELL (Bearish to Expiry)", 'best_opt_play': "SELL PE (Put) Below" if is_buy else "SELL CE (Call) Above", 'overall_wr': overall_wr, 'oos_wr': oos_wr, 'total_wins': total_wins, 'oos_wins': oos_wins, 'sl_pct': sl_pct, 'target_pct': target_pct, 'actual_rr': target_pct/sl_pct, 'ce_sell_pct': ce_sell_pct, 'pe_sell_pct': pe_sell_pct, 'opt_zero_rate': (both_zero/len(top_orig_indices))*100.0, 'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0, 'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info}
-
 def compute_relative_reaction(close_dict):
     df = pd.DataFrame(close_dict).dropna()
     if len(df) < 97: return None
@@ -115,3 +114,18 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sa
             if len(top_o) < sample_matches: continue
             ev = evaluate_block_future(ohlc, df.index, top_o, block_len, future_len, is_gold=("XAUT" in ticker))
             bo, bd, ep = top_o[0], top_d[0], float(c_ohlc[-1, 3])
+            results.append({
+                'ticker': ticker, 'live_price': float(ohlc[-1, 3]), 'entry_price': ep,
+                'ce_sell_strike': ep * (1 + ev['ce_sell_pct']/100.0),
+                'pe_sell_strike': ep * (1 - ev['pe_sell_pct']/100.0),
+                'similarity': max(0.0, (1.0 - (float(dists[bd])/18.0)) * 100.0),
+                'vol_ratio': float(np.mean(c_vol[-24:]) / max(np.mean(c_vol[:72]), 1e-8)),
+                'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'),
+                'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'),
+                'hist_start': df.index[bo].strftime('%d %b %Y %H:%M'),
+                'hist_end': df.index[bo+block_len-1].strftime('%d %b %Y %H:%M'),
+                'curr_df': c_df, 'hist_df': df.iloc[bo:bo+block_len+future_len], **ev
+            })
+        except Exception:
+            continue
+    return results, compute_relative_reaction(close_dict), {'exp_label': exp_label, 'rem_str': rem_str, 'future_len': future_len}
