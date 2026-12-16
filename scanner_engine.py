@@ -9,17 +9,16 @@ import warnings
 warnings.filterwarnings('ignore')
 TARGET_COINS = ["BTC-USD", "ETH-USD", "SOL-USD", "XAUT-USD"]
 
-def get_coindcx_expiry_candles(expiry_choice="Today 5:30 PM IST"):
+def get_coindcx_expiry_candles(expiry_choice="Today 1:30 PM IST"):
     ist = pytz.timezone('Asia/Kolkata')
     now_ist = datetime.now(ist)
-    today_exp = now_ist.replace(hour=17, minute=30, second=0, microsecond=0)
+    today_exp = now_ist.replace(hour=13, minute=30, second=0, microsecond=0)
     if now_ist >= today_exp:
         today_exp = today_exp + timedelta(days=1)
     target_exp = today_exp if "Today" in expiry_choice else (today_exp + timedelta(days=1))
     mins_left = max(30, int((target_exp - now_ist).total_seconds() // 60))
     candles_left = max(4, min(192, int(round(mins_left / 15.0))))
-    hrs, rem_m = mins_left // 60, mins_left % 60
-    return candles_left, target_exp.strftime("%d %b %I:%M %p IST"), f"{hrs}h {rem_m}m ({candles_left}c)"
+    return candles_left, target_exp.strftime("%d %b %I:%M %p IST"), f"{mins_left//60}h {mins_left%60}m ({candles_left}c)"
 
 def build_96_block_vectors(windows_ohlc, windows_vol):
     w_min, w_max = windows_ohlc.min(axis=(1, 2), keepdims=True), windows_ohlc.max(axis=(1, 2), keepdims=True)
@@ -46,10 +45,10 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     adv_arr, fav_arr = (dn_moves, up_moves) if is_buy else (up_moves, dn_moves)
     sl_pct = max(min_sl, min(float(np.percentile(adv_arr, 75)) * 1.05, max_sl))
     target_pct = max(sl_pct * 1.15, min(float(np.percentile(fav_arr, 30)) * 0.85, sl_pct * 1.80))
-    min_opt_buf = 0.5 if is_gold else 1.0
-    ce_sell_pct = max(min_opt_buf, float(np.percentile(all_up, 85 if is_buy else 75)))
-    pe_sell_pct = max(min_opt_buf, float(np.percentile(all_dn, 75 if is_buy else 85)))
-    both_zero_cnt = sum(1 for r in end_rets if (-pe_sell_pct < r < ce_sell_pct))
+    min_opt = 0.5 if is_gold else 1.0
+    ce_sell_pct = max(min_opt, float(np.percentile(all_up, 85 if is_buy else 75)))
+    pe_sell_pct = max(min_opt, float(np.percentile(all_dn, 75 if is_buy else 85)))
+    both_zero = sum(1 for r in end_rets if (-pe_sell_pct < r < ce_sell_pct))
     total_wins, oos_wins, win_candles, matches_info = 0, 0, list(), list()
     for rank, o_idx in enumerate(top_orig_indices):
         ep = float(ohlc_values[o_idx + block_len - 1, 3])
@@ -78,7 +77,7 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
         matches_info.append({'Rank': f"#{rank+1:02d}", 'Sample': "OOS (New 5)" if o_idx in oos_set else "Train (Old 10)", 'Block End (IST)': df_index[o_idx+block_len-1].strftime('%d %b %H:%M'), 'Result': f"{'WIN' if is_win else 'LOSS'} - {out_txt}", 'Time': f"{c_taken}c ({(c_taken*15)//60}h {(c_taken*15)%60}m)", 'Max Fav': f"+{max(0.0, m_fav):.2f}%", 'Max Adv': f"-{max(0.0, m_adv):.2f}%", 'Expiry Move': f"{((float(fut[-1, 3])-ep)/ep)*100.0:+.2f}%"})
     overall_wr, oos_wr = (total_wins / len(top_orig_indices)) * 100.0, (oos_wins / len(oos_set)) * 100.0
     is_valid = (oos_wins >= 3 and overall_wr >= 45.0) or (oos_wins >= 4)
-    return {'is_buy': is_buy, 'is_valid': is_valid, 'action_badge': "✅ VALID TRADE" if is_valid else "⛔ AVOID (Low Acc)", 'direction': "BUY (Bullish to Expiry)" if is_buy else "SELL (Bearish to Expiry)", 'best_opt_play': "SELL PE (Put) Below" if is_buy else "SELL CE (Call) Above", 'overall_wr': overall_wr, 'oos_wr': oos_wr, 'total_wins': total_wins, 'oos_wins': oos_wins, 'sl_pct': sl_pct, 'target_pct': target_pct, 'actual_rr': target_pct/sl_pct, 'ce_sell_pct': ce_sell_pct, 'pe_sell_pct': pe_sell_pct, 'opt_zero_rate': (both_zero_cnt/len(top_orig_indices))*100.0, 'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0, 'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info}
+    return {'is_buy': is_buy, 'is_valid': is_valid, 'action_badge': "✅ VALID TRADE" if is_valid else "⛔ AVOID (Low Acc)", 'direction': "BUY (Bullish to Expiry)" if is_buy else "SELL (Bearish to Expiry)", 'best_opt_play': "SELL PE (Put) Below" if is_buy else "SELL CE (Call) Above", 'overall_wr': overall_wr, 'oos_wr': oos_wr, 'total_wins': total_wins, 'oos_wins': oos_wins, 'sl_pct': sl_pct, 'target_pct': target_pct, 'actual_rr': target_pct/sl_pct, 'ce_sell_pct': ce_sell_pct, 'pe_sell_pct': pe_sell_pct, 'opt_zero_rate': (both_zero/len(top_orig_indices))*100.0, 'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0, 'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info}
 
 def compute_relative_reaction(close_dict):
     df = pd.DataFrame(close_dict).dropna()
@@ -96,7 +95,7 @@ def compute_relative_reaction(close_dict):
         rows.append({'Asset': c, '24h Move (96c)': f"{float(r24[c]):+.2f}%", 'Last 6h Move (24c)': f"{float(r6[c]):+.2f}%", 'Vs BTC (Alpha)': f"{vs_b:+.2f}%", 'Vs Gold (XAUT)': f"{float(r24[c])-x24:+.2f}%", 'BTC Sync (Corr)': f"{cb:+.2f}", 'Gold Sync (Corr)': f"{float(corr.loc[c, 'XAUT-USD']) if 'XAUT-USD' in corr else 0.0:+.2f}", 'Relative Role': role})
     return {'regime': regime, 'table': rows, 'corr_matrix': corr.round(2)}
 
-def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 5:30 PM IST", sample_matches=15):
+def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sample_matches=15):
     future_len, exp_label, rem_str = get_coindcx_expiry_candles(expiry_choice)
     raw = yf.download(tickers=TARGET_COINS, period="60d", interval="15m", group_by='ticker', threads=True, progress=False, auto_adjust=True)
     results, close_dict = list(), dict()
@@ -121,6 +120,3 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 5:30 PM IST", sa
             if len(top_o) < sample_matches: continue
             ev = evaluate_block_future(ohlc, df.index, top_o, block_len, future_len, is_gold=("XAUT" in ticker))
             bo, bd, ep = top_o[0], top_d[0], float(c_ohlc[-1, 3])
-            results.append({'ticker': ticker, 'live_price': float(ohlc[-1, 3]), 'entry_price': ep, 'ce_sell_strike': ep*(1 + ev['ce_sell_pct']/100.0), 'pe_sell_strike': ep*(1 - ev['pe_sell_pct']/100.0), 'similarity': max(0.0, (1.0 - (float(dists[bd])/18.0))*100.0), 'vol_ratio': float(np.mean(c_vol[-24:])/max(np.mean(c_vol[:72]), 1e-8)), 'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'), 'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'), 'hist_start': df.index[bo].strftime('%d %b %Y %H:%M'), 'hist_end': df.index[bo+block_len-1].strftime('%d %b %Y %H:%M'), 'curr_df': c_df, 'hist_df': df.iloc[bo:bo+block_len+future_len], **ev})
-        except Exception: continue
-    return results, compute_relative_reaction(close_dict), {'exp_label': exp_label, 'rem_str': rem_str, 'future_len': future_len}
