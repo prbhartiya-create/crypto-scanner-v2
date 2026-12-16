@@ -120,3 +120,7 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 5:30 PM IST", sa
                 if len(top_o) == sample_matches: break
             if len(top_o) < sample_matches: continue
             ev = evaluate_block_future(ohlc, df.index, top_o, block_len, future_len, is_gold=("XAUT" in ticker))
+            bo, bd, ep = top_o[0], top_d[0], float(c_ohlc[-1, 3])
+            results.append({'ticker': ticker, 'live_price': float(ohlc[-1, 3]), 'entry_price': ep, 'ce_sell_strike': ep*(1 + ev['ce_sell_pct']/100.0), 'pe_sell_strike': ep*(1 - ev['pe_sell_pct']/100.0), 'similarity': max(0.0, (1.0 - (float(dists[bd])/18.0))*100.0), 'vol_ratio': float(np.mean(c_vol[-24:])/max(np.mean(c_vol[:72]), 1e-8)), 'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'), 'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'), 'hist_start': df.index[bo].strftime('%d %b %Y %H:%M'), 'hist_end': df.index[bo+block_len-1].strftime('%d %b %Y %H:%M'), 'curr_df': c_df, 'hist_df': df.iloc[bo:bo+block_len+future_len], **ev})
+        except Exception: continue
+    return results, compute_relative_reaction(close_dict), {'exp_label': exp_label, 'rem_str': rem_str, 'future_len': future_len}
