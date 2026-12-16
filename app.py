@@ -1,255 +1,77 @@
 import streamlit as st
-import yfinance as yf
 import pandas as pd
-import numpy as np
-from numpy.lib.stride_tricks import sliding_window_view
 import matplotlib.pyplot as plt
 import mplfinance as mpf
 from datetime import datetime
-import warnings
+from scanner_engine import analyze_96_candle_blocks
 
-warnings.filterwarnings('ignore')
+st.set_page_config(page_title="BTC / ETH / SOL / XAUT Analyzer", layout="wide")
+st.title("BTC • ETH • SOL • XAUT — 96-Candle (24h) & Relative Analyzer")
 
-TARGET_COINS = ["BTC-USD", "ETH-USD", "SOL-USD", "XAUT-USD"]
+def fmt_p(val):
+    return f"${val:,.2f}"
 
-def build_96_block_vectors(windows_ohlc, windows_vol):
-    w_min = windows_ohlc.min(axis=(1, 2), keepdims=True)
-    w_max = windows_ohlc.max(axis=(1, 2), keepdims=True)
-    denom = np.where((w_max - w_min) == 0, 1e-8, (w_max - w_min))
-    norm_ohlc = (windows_ohlc - w_min) / denom
+if st.button("Analyze Last 96 Candles & Relative Reaction", type="primary", use_container_width=True):
+    with st.spinner("60 दिनों के 15m डेटा का विश्लेषण हो रहा है..."):
+        res_list, rel_analysis = analyze_96_candle_blocks(block_len=96, future_len=96, sample_matches=15)
+        st.session_state['block96_res'] = res_list
+        st.session_state['block96_rel'] = rel_analysis
+        st.session_state['block96_time'] = datetime.now().strftime("%Y-%m-%d %H:%M IST")
 
-    norm_body = norm_ohlc[:, :, 3] - norm_ohlc[:, :, 0]
-    v_mean = np.mean(windows_vol, axis=1, keepdims=True)
-    v_mean = np.where(v_mean == 0, 1e-8, v_mean)
-    rel_vol = np.clip(windows_vol / v_mean, 0.0, 5.0)
-    vol_adj_price = norm_body * rel_vol * 1.5
+res_list = st.session_state.get('block96_res', None)
+rel_analysis = st.session_state.get('block96_rel', None)
+scan_time = st.session_state.get('block96_time', "")
 
-    typical_price = (norm_ohlc[:, :, 1] + norm_ohlc[:, :, 2] + norm_ohlc[:, :, 3]) / 3.0
-    cum_pv = np.cumsum(typical_price * rel_vol, axis=1)
-    cum_v = np.cumsum(rel_vol, axis=1)
-    cum_v = np.where(cum_v == 0, 1e-8, cum_v)
-    vwap_line = cum_pv / cum_v
-    vwap_diff = (norm_ohlc[:, :, 3] - vwap_line) * 1.2
+if res_list is not None:
+    st.caption(f"Last Updated: {scan_time} | Window: Last 96 Closed Candles (24h)")
+    if rel_analysis is not None:
+        st.subheader("Cross-Asset Relative Reaction (BTC • ETH • SOL • XAUT)")
+        st.info(f"Market Regime: {rel_analysis['regime']}")
+        c_rel1, c_rel2 = st.columns([2.2, 1])
+        c_rel1.dataframe(pd.DataFrame(rel_analysis['table']), use_container_width=True, hide_index=True)
+        c_rel2.dataframe(rel_analysis['corr_matrix'], use_container_width=True)
 
-    flat_close = norm_ohlc[:, :, 3]
-    return np.hstack([flat_close, vol_adj_price, vwap_diff])
+    if len(res_list) > 0:
+        summary_rows = list()
+        for r in res_list:
+            ep = r['entry_price']
+            sl_p = ep * (1 - r['sl_pct']/100) if r['is_buy'] else ep * (1 + r['sl_pct']/100)
+            tp_p = ep * (1 + r['target_pct']/100) if r['is_buy'] else ep * (1 - r['target_pct']/100)
+            summary_rows.append({
+                'Coin': r['ticker'],
+                'Forecast (Next 24h)': r['direction'],
+                'OOS (New 5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)",
+                'Total (15)': f"{r['overall_wr']:.0f}% ({r['total_wins']}/15)",
+                'Entry': fmt_p(ep),
+                'Safe SL': f"{fmt_p(sl_p)} ({r['sl_pct']:.2f}%)",
+                'Target TP': f"{fmt_p(tp_p)} ({r['target_pct']:.2f}%)",
+                'R:R': f"1:{r['actual_rr']:.2f}",
+                'Avg Time': f"{r['avg_win_c']}c",
+                'Match': f"{r['similarity']:.1f}%"
+            })
+        st.subheader("अगले 96 कैंडल्स (24 घंटे) का संभावित परिणाम")
+        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
 
-def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, future_len, is_gold=False):
-    chrono_indices = sorted(top_orig_indices)
-    train_indices = chrono_indices[:10]
-    oos_indices = chrono_indices[10:]
+        tabs = st.tabs([f"{r['ticker']} ({'BUY' if r['is_buy'] else 'SELL'})" for r in res_list])
+        for tab, b in zip(tabs, res_list):
+            with tab:
+                ep, lp = b['entry_price'], b['live_price']
+                sl_price = ep * (1 - b['sl_pct']/100.0) if b['is_buy'] else ep * (1 + b['sl_pct']/100.0)
+                tp_price = ep * (1 + b['target_pct']/100.0) if b['is_buy'] else ep * (1 - b['target_pct']/100.0)
+                st.write(f"**Current 96c:** {b['curr_start']} to {b['curr_end']} | **Best Match:** {b['hist_start']} to {b['hist_end']}")
+                c1, c2, c3, c4, c5 = st.columns(5)
+                c1.metric("OOS (New 5)", f"{b['oos_wr']:.0f}% ({b['oos_wins']}/5)", f"Total: {b['overall_wr']:.0f}%")
+                c2.metric("Entry", fmt_p(ep), f"Live: {fmt_p(lp)}")
+                c3.metric("Stop Loss", fmt_p(sl_price), f"-{b['sl_pct']:.2f}%", delta_color="inverse")
+                c4.metric(f"Target (1:{b['actual_rr']:.2f})", fmt_p(tp_price), f"+{b['target_pct']:.2f}%")
+                c5.metric("24h Range", f"+{b['avg_up_24h']:.2f}% / -{b['avg_dn_24h']:.2f}%", f"Vol: {b['vol_ratio']:.2f}x")
 
-    up_moves = list()
-    down_moves = list()
-    for o_idx in train_indices:
-        entry_p = float(ohlc_values[o_idx + block_len - 1, 3])
-        fut = ohlc_values[o_idx + block_len : o_idx + block_len + future_len]
-        max_up = ((np.max(fut[:, 1]) - entry_p) / entry_p) * 100.0
-        max_dn = ((entry_p - np.min(fut[:, 2])) / entry_p) * 100.0
-        up_moves.append(max(0.0, max_up))
-        down_moves.append(max(0.0, max_dn))
-
-    avg_up = float(np.mean(up_moves))
-    avg_dn = float(np.mean(down_moves))
-    is_buy = avg_up >= avg_dn
-
-    min_sl = 0.45 if is_gold else 0.80
-    max_sl = 2.00 if is_gold else 3.50
-
-    if is_buy:
-        sl_pct = max(min_sl, min(float(np.percentile(down_moves, 75)) * 1.05, max_sl))
-        target_pct = max(sl_pct * 1.35, min(float(np.percentile(up_moves, 40)) * 0.90, sl_pct * 2.50))
-    else:
-        sl_pct = max(min_sl, min(float(np.percentile(up_moves, 75)) * 1.05, max_sl))
-        target_pct = max(sl_pct * 1.35, min(float(np.percentile(down_moves, 40)) * 0.90, sl_pct * 2.50))
-
-    actual_rr = target_pct / sl_pct
-    total_wins = 0
-    oos_wins = 0
-    win_candles = list()
-    matches_info = list()
-    oos_set = set(oos_indices)
-
-    for rank, o_idx in enumerate(top_orig_indices):
-        entry_p = float(ohlc_values[o_idx + block_len - 1, 3])
-        fut = ohlc_values[o_idx + block_len : o_idx + block_len + future_len]
-        sl_price = entry_p * (1 - sl_pct / 100.0) if is_buy else entry_p * (1 + sl_pct / 100.0)
-        tp_price = entry_p * (1 + target_pct / 100.0) if is_buy else entry_p * (1 - target_pct / 100.0)
-
-        is_win = False
-        outcome_txt = "Time Out (24h)"
-        c_taken = future_len
-
-        for c_idx, candle in enumerate(fut, start=1):
-            c_open, c_high, c_low, c_close = candle
-            hit_sl = (is_buy and c_low <= sl_price) or (not is_buy and c_high >= sl_price)
-            hit_tp = (is_buy and c_high >= tp_price) or (not is_buy and c_low <= tp_price)
-
-            if hit_sl and hit_tp:
-                is_bull = c_close >= c_open
-                is_win = is_bull if is_buy else (not is_bull)
-                outcome_txt = "TP Hit (Same-Candle)" if is_win else "SL Hit (Same-Candle)"
-                c_taken = c_idx
-                break
-            elif hit_sl:
-                is_win = False
-                outcome_txt = "SL Hit"
-                c_taken = c_idx
-                break
-            elif hit_tp:
-                is_win = True
-                outcome_txt = "TP Hit"
-                c_taken = c_idx
-                break
-
-        is_oos = o_idx in oos_set
-        if is_win:
-            total_wins += 1
-            win_candles.append(c_taken)
-            if is_oos:
-                oos_wins += 1
-
-        max_fav = ((np.max(fut[:, 1]) - entry_p) / entry_p * 100.0) if is_buy else ((entry_p - np.min(fut[:, 2])) / entry_p * 100.0)
-        max_adv = ((entry_p - np.min(fut[:, 2])) / entry_p * 100.0) if is_buy else ((np.max(fut[:, 1]) - entry_p) / entry_p * 100.0)
-        end_24h = ((float(fut[-1, 3]) - entry_p) / entry_p) * 100.0
-
-        mins = c_taken * 15
-        matches_info.append({
-            'Rank': f"#{rank + 1:02d}",
-            'Sample': "OOS (New 5)" if is_oos else "Train (Old 10)",
-            'Block End (IST)': df_index[o_idx + block_len - 1].strftime('%d %b %H:%M'),
-            'Result': f"WIN - {outcome_txt}" if is_win else f"LOSS - {outcome_txt}",
-            'Time': f"{c_taken}c ({mins//60}h {mins%60}m)",
-            'Max Fav': f"+{max(0.0, max_fav):.2f}%",
-            'Max Adv': f"-{max(0.0, max_adv):.2f}%",
-            '24h Net Move': f"{end_24h:+.2f}%"
-        })
-
-    overall_wr = (total_wins / len(top_orig_indices)) * 100.0
-    oos_wr = (oos_wins / len(oos_indices)) * 100.0
-    avg_win_c = int(round(np.mean(win_candles))) if win_candles else 0
-
-    return {
-        'is_buy': is_buy,
-        'direction': "BUY (Bullish Next 24h)" if is_buy else "SELL (Bearish Next 24h)",
-        'overall_wr': overall_wr,
-        'oos_wr': oos_wr,
-        'total_wins': total_wins,
-        'oos_wins': oos_wins,
-        'sl_pct': sl_pct,
-        'target_pct': target_pct,
-        'actual_rr': actual_rr,
-        'avg_win_c': avg_win_c,
-        'avg_up_24h': avg_up,
-        'avg_dn_24h': avg_dn,
-        'matches_info': matches_info
-    }
-
-def compute_relative_reaction(close_series_dict):
-    aligned_df = pd.DataFrame(close_series_dict).dropna()
-    if len(aligned_df) < 97:
-        return None
-
-    last_96 = aligned_df.iloc[-97:-1]
-    ret_24h = ((last_96.iloc[-1] - last_96.iloc[0]) / last_96.iloc[0]) * 100.0
-    ret_6h = ((last_96.iloc[-1] - last_96.iloc[-25]) / last_96.iloc[-25]) * 100.0
-    corr_matrix = last_96.pct_change().dropna().corr()
-
-    btc_24 = float(ret_24h.get('BTC-USD', 0.0))
-    xaut_24 = float(ret_24h.get('XAUT-USD', 0.0))
-    eth_24 = float(ret_24h.get('ETH-USD', 0.0))
-    sol_24 = float(ret_24h.get('SOL-USD', 0.0))
-
-    if btc_24 > 0.5 and (eth_24 > btc_24 or sol_24 > btc_24) and xaut_24 <= 0.5:
-        regime = "RISK-ON (Altcoin Rotation - SOL/ETH Leading)"
-    elif btc_24 < -0.5 and xaut_24 > 0.2:
-        regime = "RISK-OFF (Safe Haven Flight - Money Moving to Gold/XAUT)"
-    elif btc_24 > 0.5 and eth_24 < btc_24 and sol_24 < btc_24:
-        regime = "BTC DOMINANCE (BTC Strong, Altcoins Lagging)"
-    else:
-        regime = "MIXED / CONSOLIDATION (No Clear Dominance)"
-
-    rel_rows = list()
-    for coin in TARGET_COINS:
-        if coin not in ret_24h:
-            continue
-        c24 = float(ret_24h[coin])
-        c6 = float(ret_6h[coin])
-        vs_btc = c24 - btc_24
-        vs_gold = c24 - xaut_24
-        corr_with_btc = float(corr_matrix.loc[coin, 'BTC-USD']) if 'BTC-USD' in corr_matrix else 0.0
-        corr_with_gold = float(corr_matrix.loc[coin, 'XAUT-USD']) if 'XAUT-USD' in corr_matrix else 0.0
-
-        if coin == "BTC-USD":
-            role = "Anchor (Benchmark)"
-        elif coin == "XAUT-USD":
-            role = "Safe-Haven Hedge" if corr_with_btc < 0 else "Moving With Crypto"
-        else:
-            if vs_btc > 0.5:
-                role = "Outperformer (Leader)"
-            elif vs_btc < -0.5:
-                role = "Underperformer (Lagging)"
-            else:
-                role = "In-Line with BTC"
-
-        rel_rows.append({
-            'Asset': coin,
-            '24h Move (96c)': f"{c24:+.2f}%",
-            'Last 6h Move (24c)': f"{c6:+.2f}%",
-            'Vs BTC (Alpha)': f"{vs_btc:+.2f}%",
-            'Vs Gold (XAUT)': f"{vs_gold:+.2f}%",
-            'BTC Sync (Corr)': f"{corr_with_btc:+.2f}",
-            'Gold Sync (Corr)': f"{corr_with_gold:+.2f}",
-            'Relative Role': role
-        })
-
-    return {
-        'regime': regime,
-        'table': rel_rows,
-        'corr_matrix': corr_matrix.round(2)
-    }
-
-def analyze_96_candle_blocks(block_len=96, future_len=96, sample_matches=15):
-    raw_data = yf.download(
-        tickers=TARGET_COINS,
-        period="60d",
-        interval="15m",
-        group_by='ticker',
-        threads=True,
-        progress=False,
-        auto_adjust=True
-    )
-
-    results = list()
-    close_series_dict = dict()
-
-    for ticker in TARGET_COINS:
-        try:
-            if ticker not in raw_data.columns.get_level_values(0):
-                continue
-            df = raw_data[ticker].dropna(subset=['Open', 'High', 'Low', 'Close', 'Volume']).copy()
-            if len(df) < (block_len + future_len + 200):
-                continue
-
-            if df.index.tz is None:
-                df.index = df.index.tz_localize('UTC').tz_convert('Asia/Kolkata')
-            else:
-                df.index = df.index.tz_convert('Asia/Kolkata')
-
-            close_series_dict[ticker] = df['Close']
-            ohlc_values = df[['Open', 'High', 'Low', 'Close']].values
-            vol_values = df['Volume'].values
-
-            curr_block_ohlc = ohlc_values[-(block_len + 1):-1]
-            curr_block_vol = vol_values[-(block_len + 1):-1]
-            curr_block_df = df.iloc[-(block_len + 1):-1]
-
-            live_price = float(ohlc_values[-1, 3])
-            entry_price = float(curr_block_ohlc[-1, 3])
-
-            curr_vec = build_96_block_vectors(
-                curr_block_ohlc[np.newaxis, :, :],
-                curr_block_vol[np.newaxis, :]
-            )[0]
-
-            hist_limit = len(ohlc_values) - (block_len + future_len + 2)
+                fig, axes = plt.subplots(2, 2, figsize=(16, 7), gridspec_kw={'height_ratios': [3, 1]})
+                mpf.plot(b['curr_df'], type='candle', volume=axes[1, 0], style='charles', ax=axes[0, 0], warn_too_much_data=200)
+                axes[0, 0].set_title(f"{b['ticker']} - Last 96 Candles")
+                mpf.plot(b['hist_df'], type='candle', volume=axes[1, 1], style='charles', ax=axes[0, 1], warn_too_much_data=200)
+                axes[0, 1].axvline(x=95.5, color='blue', linestyle='--', linewidth=1.8)
+                axes[0, 1].set_title(f"{b['ticker']} - #1 Match ({b['similarity']:.1f}%) + Next 96c")
+                plt.tight_layout()
+                st.pyplot(fig)
+                st.dataframe(pd.DataFrame(b['matches_info']), use_container_width=True, hide_index=True)
