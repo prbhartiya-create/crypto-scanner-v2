@@ -142,10 +142,6 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     }
 
 def compute_relative_reaction(close_series_dict):
-    """
-    चारों एसेट्स (BTC, ETH, SOL, XAUT) के बीच पिछले 24 घंटे (96 कैंडल) और 6 घंटे (24 कैंडल)
-    के सापेक्ष प्रदर्शन (Relative Strength) और कोरिलेशन की गणना करता है।
-    """
     aligned_df = pd.DataFrame(close_series_dict).dropna()
     if len(aligned_df) < 97:
         return None
@@ -154,7 +150,6 @@ def compute_relative_reaction(close_series_dict):
     ret_24h = ((last_96.iloc[-1] - last_96.iloc[0]) / last_96.iloc[0]) * 100.0
     ret_6h = ((last_96.iloc[-1] - last_96.iloc[-25]) / last_96.iloc[-25]) * 100.0
 
-    # 96-कैंडल रिटर्न कोरिलेशन मैट्रिक्स
     corr_matrix = last_96.pct_change().dropna().corr()
 
     btc_24 = float(ret_24h.get('BTC-USD', 0.0))
@@ -162,7 +157,6 @@ def compute_relative_reaction(close_series_dict):
     eth_24 = float(ret_24h.get('ETH-USD', 0.0))
     sol_24 = float(ret_24h.get('SOL-USD', 0.0))
 
-    # मार्केट रिजीम तय करना
     if btc_24 > 0.5 and (eth_24 > btc_24 or sol_24 > btc_24) and xaut_24 <= 0.5:
         regime = "🟢 RISK-ON (Altcoin Rotation — SOL/ETH लीड कर रहे हैं)"
     elif btc_24 < -0.5 and xaut_24 > 0.2:
@@ -253,3 +247,8 @@ def analyze_96_candle_blocks(block_len=96, future_len=96, sample_matches=15):
 
             curr_vec = build_96_block_vectors(
                 curr_block_ohlc[np.newaxis, :, :],
+                curr_block_vol[np.newaxis, :]
+            )[0]
+
+            hist_limit = len(ohlc_values) - (block_len + future_len + 2)
+            all_blocks_ohlc = sliding_window_view(ohlc_values[:hist_limit + block_len], (block_len, 4))[:, 0, :, :]
