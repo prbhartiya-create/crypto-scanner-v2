@@ -6,12 +6,12 @@ from datetime import datetime
 from scanner_engine import analyze_96_candle_blocks
 
 st.set_page_config(page_title="BTC / ETH / SOL / XAUT Analyzer", layout="wide")
-st.title("BTC • ETH • SOL • XAUT — 96-Candle (24h) & Relative Analyzer")
+st.title("BTC • ETH • SOL • XAUT — 96-Candle (24h) & Option Selling Analyzer")
 
 def fmt_p(val):
     return f"${val:,.2f}"
 
-if st.button("Analyze Last 96 Candles & Relative Reaction", type="primary", use_container_width=True):
+if st.button("Analyze Last 96 Candles & Option Strikes", type="primary", use_container_width=True):
     with st.spinner("60 दिनों के 15m डेटा का विश्लेषण हो रहा है..."):
         res_list, rel_analysis = analyze_96_candle_blocks(block_len=96, future_len=96, sample_matches=15)
         st.session_state['block96_res'] = res_list
@@ -32,27 +32,33 @@ if res_list is not None:
         c_rel2.dataframe(rel_analysis['corr_matrix'], use_container_width=True)
 
     if len(res_list) > 0:
-        summary_rows = list()
+        opt_rows = list()
+        fut_rows = list()
         for r in res_list:
             ep = r['entry_price']
             sl_p = ep * (1 - r['sl_pct']/100) if r['is_buy'] else ep * (1 + r['sl_pct']/100)
             tp_p = ep * (1 + r['target_pct']/100) if r['is_buy'] else ep * (1 - r['target_pct']/100)
-            summary_rows.append({
-                'Coin': r['ticker'],
-                'Forecast (Next 24h)': r['direction'],
-                'OOS (New 5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)",
-                'Total (15)': f"{r['overall_wr']:.0f}% ({r['total_wins']}/15)",
-                'Entry': fmt_p(ep),
-                'Safe SL': f"{fmt_p(sl_p)} ({r['sl_pct']:.2f}%)",
-                'Target TP': f"{fmt_p(tp_p)} ({r['target_pct']:.2f}%)",
-                'R:R': f"1:{r['actual_rr']:.2f}",
-                'Avg Time': f"{r['avg_win_c']}c",
-                'Match': f"{r['similarity']:.1f}%"
+            opt_rows.append({
+                'Coin': r['ticker'], 'Status': r['action_badge'],
+                'Best Option Play': r['best_opt_play'],
+                'Sell Call (CE) Above': f"{fmt_p(r['ce_sell_strike'])} (+{r['ce_sell_pct']:.2f}%)",
+                'Sell Put (PE) Below': f"{fmt_p(r['pe_sell_strike'])} (-{r['pe_sell_pct']:.2f}%)",
+                '24h Zero Expiry Rate': f"{r['opt_zero_rate']:.0f}%",
+                'OOS (New 5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)"
             })
-        st.subheader("अगले 96 कैंडल्स (24 घंटे) का संभावित परिणाम")
-        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+            fut_rows.append({
+                'Coin': r['ticker'], 'Status': r['action_badge'],
+                'Forecast (24h)': r['direction'], 'OOS (5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)",
+                'Total (15)': f"{r['overall_wr']:.0f}% ({r['total_wins']}/15)",
+                'Entry': fmt_p(ep), 'Safe SL': f"{fmt_p(sl_p)} ({r['sl_pct']:.2f}%)",
+                'Fast TP': f"{fmt_p(tp_p)} ({r['target_pct']:.2f}%)", 'R:R': f"1:{r['actual_rr']:.2f}"
+            })
+        st.subheader("Option Selling Sweet-Spot Strikes (Good Premium + Zero Expiry)")
+        st.dataframe(pd.DataFrame(opt_rows), use_container_width=True, hide_index=True)
+        st.subheader("Futures / Directional Forecast (Next 96 Candles)")
+        st.dataframe(pd.DataFrame(fut_rows), use_container_width=True, hide_index=True)
 
-        tabs = st.tabs([f"{r['ticker']} ({'BUY' if r['is_buy'] else 'SELL'})" for r in res_list])
+        tabs = st.tabs([f"{r['action_badge']} | {r['ticker']}" for r in res_list])
         for tab, b in zip(tabs, res_list):
             with tab:
                 ep, lp = b['entry_price'], b['live_price']
@@ -60,11 +66,11 @@ if res_list is not None:
                 tp_price = ep * (1 + b['target_pct']/100.0) if b['is_buy'] else ep * (1 - b['target_pct']/100.0)
                 st.write(f"**Current 96c:** {b['curr_start']} to {b['curr_end']} | **Best Match:** {b['hist_start']} to {b['hist_end']}")
                 c1, c2, c3, c4, c5 = st.columns(5)
-                c1.metric("OOS (New 5)", f"{b['oos_wr']:.0f}% ({b['oos_wins']}/5)", f"Total: {b['overall_wr']:.0f}%")
-                c2.metric("Entry", fmt_p(ep), f"Live: {fmt_p(lp)}")
-                c3.metric("Stop Loss", fmt_p(sl_price), f"-{b['sl_pct']:.2f}%", delta_color="inverse")
-                c4.metric(f"Target (1:{b['actual_rr']:.2f})", fmt_p(tp_price), f"+{b['target_pct']:.2f}%")
-                c5.metric("24h Range", f"+{b['avg_up_24h']:.2f}% / -{b['avg_dn_24h']:.2f}%", f"Vol: {b['vol_ratio']:.2f}x")
+                c1.metric("Status & OOS", b['action_badge'], f"OOS: {b['oos_wins']}/5 | Tot: {b['overall_wr']:.0f}%")
+                c2.metric("Entry / Live", fmt_p(ep), f"Live: {fmt_p(lp)}")
+                c3.metric("Sell Call (CE)", fmt_p(b['ce_sell_strike']), f"+{b['ce_sell_pct']:.2f}% OTM")
+                c4.metric("Sell Put (PE)", fmt_p(b['pe_sell_strike']), f"-{b['pe_sell_pct']:.2f}% OTM")
+                c5.metric("Futures SL / TP", f"SL {fmt_p(sl_price)}", f"TP {fmt_p(tp_price)}")
 
                 fig, axes = plt.subplots(2, 2, figsize=(16, 7), gridspec_kw={'height_ratios': [3, 1]})
                 mpf.plot(b['curr_df'], type='candle', volume=axes[1, 0], style='charles', ax=axes[0, 0], warn_too_much_data=200)
