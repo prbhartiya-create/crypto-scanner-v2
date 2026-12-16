@@ -47,7 +47,6 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     else:
         sl_pct = max(min_sl, min(float(np.percentile(up_moves, 75)) * 1.05, max_sl))
         target_pct = max(sl_pct * 1.35, min(float(np.percentile(down_moves, 40)) * 0.90, sl_pct * 2.50))
-    actual_rr = target_pct / sl_pct
     total_wins, oos_wins = 0, 0
     win_candles, matches_info = list(), list()
     oos_set = set(oos_indices)
@@ -173,3 +172,5 @@ def analyze_96_candle_blocks(block_len=96, future_len=96, sample_matches=15):
             if len(top_orig_indices) < sample_matches:
                 continue
             eval_res = evaluate_block_future(ohlc_values, df.index, top_orig_indices, block_len, future_len, is_gold=("XAUT" in ticker))
+            best_o_idx, best_d_idx = top_orig_indices[0], top_dist_indices[0]
+            results.append({
