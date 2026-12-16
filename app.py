@@ -6,19 +6,19 @@ from datetime import datetime
 from scanner_engine import analyze_96_candle_blocks
 
 st.set_page_config(page_title="CoinDCX Option Selling & 96c Analyzer", layout="wide")
-st.title("BTC • ETH • SOL • XAUT — CoinDCX 5:30 PM Expiry & Option Selling Analyzer")
+st.title("BTC • ETH • SOL • XAUT — CoinDCX 1:30 PM Expiry & Option Selling Analyzer")
 
 def fmt_p(val):
     return f"${val:,.2f}"
 
 expiry_choice = st.radio(
-    "Select CoinDCX Option Expiry Target (5:30 PM IST):",
-    ["Today 5:30 PM IST", "Tomorrow 5:30 PM IST"],
+    "Select CoinDCX Option Expiry Target (1:30 PM IST):",
+    ["Today 1:30 PM IST", "Tomorrow 1:30 PM IST"],
     horizontal=True
 )
 
 if st.button("Analyze Last 96 Candles & CoinDCX Expiry Strikes", type="primary", use_container_width=True):
-    with st.spinner("CoinDCX एक्सपायरी समय और 60 दिनों के 15m डेटा का विश्लेषण हो रहा है..."):
+    with st.spinner("CoinDCX 1:30 PM IST एक्सपायरी समय और 60 दिनों के 15m डेटा का विश्लेषण हो रहा है..."):
         res_list, rel_analysis, exp_info = analyze_96_candle_blocks(block_len=96, expiry_choice=expiry_choice, sample_matches=15)
         st.session_state['block96_res'] = res_list
         st.session_state['block96_rel'] = rel_analysis
