@@ -37,7 +37,8 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     train_indices = chrono_indices[:10]
     oos_indices = chrono_indices[10:]
 
-    up_moves, down_moves = list(), list()
+    up_moves = list()
+    down_moves = list()
     for o_idx in train_indices:
         entry_p = float(ohlc_values[o_idx + block_len - 1, 3])
         fut = ohlc_values[o_idx + block_len : o_idx + block_len + future_len]
@@ -61,7 +62,8 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
         target_pct = max(sl_pct * 1.35, min(float(np.percentile(down_moves, 40)) * 0.90, sl_pct * 2.50))
 
     actual_rr = target_pct / sl_pct
-    total_wins, oos_wins = 0, 0
+    total_wins = 0
+    oos_wins = 0
     win_candles = list()
     matches_info = list()
     oos_set = set(oos_indices)
