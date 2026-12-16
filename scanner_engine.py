@@ -38,7 +38,6 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     dn_moves = [max(0.0, ((ohlc_values[i+block_len-1, 3] - np.min(ohlc_values[i+block_len:i+block_len+future_len, 2])) / ohlc_values[i+block_len-1, 3]) * 100.0) for i in train_idx]
     all_up = [max(0.0, ((np.max(ohlc_values[i+block_len:i+block_len+future_len, 1]) - ohlc_values[i+block_len-1, 3]) / ohlc_values[i+block_len-1, 3]) * 100.0) for i in top_orig_indices]
     all_dn = [max(0.0, ((ohlc_values[i+block_len-1, 3] - np.min(ohlc_values[i+block_len:i+block_len+future_len, 2])) / ohlc_values[i+block_len-1, 3]) * 100.0) for i in top_orig_indices]
-    end_rets = [((ohlc_values[i+block_len+future_len-1, 3] - ohlc_values[i+block_len-1, 3]) / ohlc_values[i+block_len-1, 3]) * 100.0 for i in top_orig_indices]
     avg_up, avg_dn = float(np.mean(up_moves)), float(np.mean(dn_moves))
     is_buy = avg_up >= avg_dn
     min_sl, max_sl = (0.40, 1.80) if is_gold else (0.60, 2.50)
@@ -48,11 +47,15 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
     min_opt = 0.5 if is_gold else 1.0
     ce_sell_pct = max(min_opt, float(np.percentile(all_up, 85 if is_buy else 75)))
     pe_sell_pct = max(min_opt, float(np.percentile(all_dn, 75 if is_buy else 85)))
-    both_zero = sum(1 for r in end_rets if (-pe_sell_pct < r < ce_sell_pct))
+    both_zero, oos_zero = 0, 0
     total_wins, oos_wins, win_candles, matches_info = 0, 0, list(), list()
     for rank, o_idx in enumerate(top_orig_indices):
         ep = float(ohlc_values[o_idx + block_len - 1, 3])
         fut = ohlc_values[o_idx + block_len : o_idx + block_len + future_len]
+        exp_ret = ((float(fut[-1, 3]) - ep) / ep) * 100.0
+        if -pe_sell_pct < exp_ret < ce_sell_pct:
+            both_zero += 1
+            if o_idx in oos_set: oos_zero += 1
         sl_p, tp_p = (ep * (1 - sl_pct/100.0), ep * (1 + target_pct/100.0)) if is_buy else (ep * (1 + sl_pct/100.0), ep * (1 - target_pct/100.0))
         is_win, out_txt, c_taken = False, "Expiry Time Out", future_len
         for c_idx, c in enumerate(fut, start=1):
@@ -74,10 +77,11 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
             if o_idx in oos_set: oos_wins += 1
         m_fav = ((np.max(fut[:, 1]) - ep)/ep*100.0) if is_buy else ((ep - np.min(fut[:, 2]))/ep*100.0)
         m_adv = ((ep - np.min(fut[:, 2]))/ep*100.0) if is_buy else ((np.max(fut[:, 1]) - ep)/ep*100.0)
-        matches_info.append({'Rank': f"#{rank+1:02d}", 'Sample': "OOS (New 5)" if o_idx in oos_set else "Train (Old 10)", 'Block End (IST)': df_index[o_idx+block_len-1].strftime('%d %b %H:%M'), 'Result': f"{'WIN' if is_win else 'LOSS'} - {out_txt}", 'Time': f"{c_taken}c ({(c_taken*15)//60}h {(c_taken*15)%60}m)", 'Max Fav': f"+{max(0.0, m_fav):.2f}%", 'Max Adv': f"-{max(0.0, m_adv):.2f}%", 'Expiry Move': f"{((float(fut[-1, 3])-ep)/ep)*100.0:+.2f}%"})
+        matches_info.append({'Rank': f"#{rank+1:02d}", 'Sample': "OOS (New 5)" if o_idx in oos_set else "Train (Old 10)", 'Block End (IST)': df_index[o_idx+block_len-1].strftime('%d %b %H:%M'), 'Result': f"{'WIN' if is_win else 'LOSS'} - {out_txt}", 'Time': f"{c_taken}c ({(c_taken*15)//60}h {(c_taken*15)%60}m)", 'Max Fav': f"+{max(0.0, m_fav):.2f}%", 'Max Adv': f"-{max(0.0, m_adv):.2f}%", 'Expiry Move': f"{exp_ret:+.2f}%"})
     overall_wr, oos_wr = (total_wins / len(top_orig_indices)) * 100.0, (oos_wins / len(oos_set)) * 100.0
-    is_valid = (oos_wins >= 3 and overall_wr >= 45.0) or (oos_wins >= 4)
-    return {'is_buy': is_buy, 'is_valid': is_valid, 'action_badge': "✅ VALID TRADE" if is_valid else "⛔ AVOID (Low Acc)", 'direction': "BUY (Bullish to Expiry)" if is_buy else "SELL (Bearish to Expiry)", 'best_opt_play': "SELL PE (Put) Below" if is_buy else "SELL CE (Call) Above", 'overall_wr': overall_wr, 'oos_wr': oos_wr, 'total_wins': total_wins, 'oos_wins': oos_wins, 'sl_pct': sl_pct, 'target_pct': target_pct, 'actual_rr': target_pct/sl_pct, 'ce_sell_pct': ce_sell_pct, 'pe_sell_pct': pe_sell_pct, 'opt_zero_rate': (both_zero/len(top_orig_indices))*100.0, 'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0, 'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info}
+    zero_rate = (both_zero / len(top_orig_indices)) * 100.0
+    badge = "✅ PRIME OPTION SELL" if (zero_rate >= 75.0 and oos_zero >= 4) else ("🟡 GOOD OPTION SELL" if zero_rate >= 65.0 else "⛔ AVOID (High Move)")
+    return {'is_buy': is_buy, 'is_valid': (zero_rate >= 75.0), 'action_badge': badge, 'direction': "BUY (Bullish to Expiry)" if is_buy else "SELL (Bearish to Expiry)", 'best_opt_play': f"SELL PE Below ({oos_zero}/5 OOS Zero)" if is_buy else f"SELL CE Above ({oos_zero}/5 OOS Zero)", 'overall_wr': overall_wr, 'oos_wr': oos_wr, 'total_wins': total_wins, 'oos_wins': oos_wins, 'sl_pct': sl_pct, 'target_pct': target_pct, 'actual_rr': target_pct/sl_pct, 'ce_sell_pct': ce_sell_pct, 'pe_sell_pct': pe_sell_pct, 'opt_zero_rate': zero_rate, 'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0, 'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info}
 def compute_relative_reaction(close_dict):
     df = pd.DataFrame(close_dict).dropna()
     if len(df) < 97: return None
