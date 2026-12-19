@@ -1,4 +1,3 @@
-
 import yfinance as yf
 import pandas as pd
 import numpy as np
@@ -166,7 +165,3 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
         t_chrono = sorted(t_top)[:10]
         t_up = float(np.mean([max(0.0, ((np.max(ohlc[i+block_len:i+block_len+future_len, 1]) - ohlc[i+block_len-1, 3]) / ohlc[i+block_len-1, 3]) * 100.0) for i in t_chrono]))
         t_dn = float(np.mean([max(0.0, ((ohlc[i+block_len-1, 3] - np.min(ohlc[i+block_len:i+block_len+future_len, 2])) / ohlc[i+block_len-1, 3]) * 100.0) for i in t_chrono]))
-        if (t_up >= t_dn) != current_is_buy:
-            instant_flip_price = test_p
-            break
-
