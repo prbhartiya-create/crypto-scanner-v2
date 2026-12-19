@@ -32,7 +32,9 @@ def get_live_usdt_inr(default_rate=89.5):
 def get_live_funding_map():
     f_map = dict()
     try:
-        url = "https://bybit.com"
+        host = "https://bybit.com"
+        path = "/v5/market/tickers?category=linear"
+        url = "https://" + host + path
         req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
         with urllib.request.urlopen(req, timeout=5) as resp:
             data = json.loads(resp.read().decode('utf-8'))
@@ -46,6 +48,7 @@ def get_live_funding_map():
     except Exception:
         pass
     return f_map
+
 
 def get_coindcx_expiry_candles(expiry_choice="Today 1:30 PM IST"):
     ist = pytz.timezone('Asia/Kolkata')
