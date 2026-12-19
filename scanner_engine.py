@@ -16,6 +16,17 @@ TARGET_COINS = [
     "LTC-USD", "UNI-USD", "APT-USD", "ATOM-USD"
 ]
 
+def get_live_usdt_inr(default_rate=89.5):
+    try:
+        fx = yf.download("INR=X", period="5d", interval="1h", progress=False)
+        if not fx.empty:
+            val = float(fx['Close'].dropna().iloc[-1])
+            if 80.0 <= val <= 105.0:
+                return round(val + 1.5, 2)
+    except Exception:
+        pass
+    return default_rate
+
 def get_coindcx_expiry_candles(expiry_choice="Today 1:30 PM IST"):
     ist = pytz.timezone('Asia/Kolkata')
     now_ist = datetime.now(ist)
@@ -112,6 +123,23 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
         'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0,
         'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info
     }
+def compute_prev_pressure(ohlc, hist_vecs, prev_ohlc, prev_vol, block_len, future_len, sample_matches=15):
+    p_vec = build_96_block_vectors(prev_ohlc[np.newaxis, :, :], prev_vol[np.newaxis, :])[0]
+    p_dists = np.linalg.norm(hist_vecs - p_vec, axis=1)
+    p_top = list()
+    for s_i in np.argsort(p_dists):
+        if all(abs(int(s_i) - ch) >= 24 for ch in p_top):
+            p_top.append(int(s_i))
+        if len(p_top) == sample_matches:
+            break
+    if len(p_top) < sample_matches:
+        return 0
+    p_chrono = sorted(p_top)[:10]
+    p_up = float(np.mean([max(0.0, ((np.max(ohlc[i+block_len:i+block_len+future_len, 1]) - ohlc[i+block_len-1, 3]) / ohlc[i+block_len-1, 3]) * 100.0) for i in p_chrono]))
+    p_dn = float(np.mean([max(0.0, ((ohlc[i+block_len-1, 3] - np.min(ohlc[i+block_len:i+block_len+future_len, 2])) / ohlc[i+block_len-1, 3]) * 100.0) for i in p_chrono]))
+    tot = max(p_up + p_dn, 1e-8)
+    return min(99, max(5, int(round((p_up / tot) * 180))))
+
 def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_up, avg_dn, block_len, future_len, sample_matches=15, max_lookahead=24):
     target_dir = "BUY" if not current_is_buy else "SELL"
     curr_dir = "BUY" if current_is_buy else "SELL"
@@ -144,7 +172,7 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
             flip_candles = step
             break
     instant_flip_price = None
-    pct_steps = [0.4, 0.8, 1.2, 1.8, 2.5, 3.5] if not current_is_buy else [-0.4, -0.8, -1.2, -1.8, -2.5, -3.5]
+    pct_steps = [0.4, 0.8, 1.2, 1.8, 2.5, 3.5, 5.0] if not current_is_buy else [-0.4, -0.8, -1.2, -1.8, -2.5, -3.5, -5.0]
     for pct in pct_steps:
         test_p = last_close * (1.0 + pct / 100.0)
         t_candle = np.array([[last_close, max(last_close, test_p), min(last_close, test_p), test_p]])
@@ -173,7 +201,7 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
     else:
         time_msg = f"{curr_dir} Strong (>6h / 24c+ to {target_dir})"
         pressure = base_pressure
-    price_msg = f"Instant {target_dir} at ${instant_flip_price:,.4f}" if instant_flip_price else f"No Instant {target_dir} within ±3.5%"
+    price_msg = f"Instant {target_dir} at ${instant_flip_price:,.4f}" if instant_flip_price else f"No Instant {target_dir} within ±5.0%"
     return {
         'flip_target': target_dir,
         'flip_candles': flip_candles if flip_candles is not None else 999,
@@ -228,7 +256,7 @@ def compute_relative_reaction(close_dict):
             })
     core_cols = [c for c in ["BTC-USD", "ETH-USD", "SOL-USD", "XAUT-USD"] if c in corr.columns]
     return {'regime': regime, 'table': rows, 'metrics_map': metrics_map, 'corr_matrix': corr.loc[core_cols, core_cols].round(2)}
-def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, max_sl_inr=500.0, usdt_inr=86.0):
+def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, net_sl_inr=450.0, usdt_inr=89.5):
     if not results or not rel_analysis or 'metrics_map' not in rel_analysis:
         return {'has_trade': False, 'conclusion': "अभी कोई Short Squeeze सेटअप नहीं है — कोई ट्रेड न लें", 'setup_row': None, 'reversals': list()}
     m_map = rel_analysis['metrics_map']
@@ -242,9 +270,10 @@ def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, max_sl_in
             continue
         m = m_map[tkr]
         fp = float(r['flip_pressure_pct'])
+        prev_fp = float(r.get('prev_flip_pressure_pct', 0))
         cond_alpha = (m['alpha'] >= 3.00) and (m['role'] == 'Leader')
         cond_6h = (m['m6'] > 0) and (avg_pos_6h > 0) and (m['m6'] >= 2.0 * avg_pos_6h)
-        cond_fp = (not r['is_buy']) and (55.0 <= fp <= 85.0)
+        cond_fp = (not r['is_buy']) and (55.0 <= fp <= 85.0) and (fp > prev_fp)
         cond_exhaustion = (m['m24'] <= 8.50)
         if cond_alpha and cond_6h and cond_fp and cond_exhaustion:
             candidates.append((m['alpha'], m['m6'], r, m))
@@ -263,22 +292,23 @@ def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, max_sl_in
     base_coin = tkr.split('-')[0]
     ep = float(best_r['live_price'] if best_r['live_price'] > 0 else best_r['entry_price'])
     ce_strike = float(best_r['ce_sell_strike'])
-    tp_price = ce_strike * 0.998
     sl_pct = min(float(best_r['sl_pct']), 2.50)
     sl_price = ep * (1.0 - sl_pct / 100.0)
+    min_rr_tp = ep * (1.0 + (sl_pct * 2.5) / 100.0)
+    tp_price = max(ce_strike * 0.998, min_rr_tp)
     risk_per_unit_inr = (ep - sl_price) * usdt_inr
     if base_coin in ["BTC", "ETH", "SOL"]:
         if float(best_r['opt_zero_rate']) >= 85.0:
             instrument = "3-Day Expiry Option Spread (85%+ Zero Rate) / ATM Call Buy"
         else:
             instrument = "3-Day Expiry ATM / 1-Step OTM Call (CE) Option Buy"
-        qty_display = "₹500 अधिकतम प्रीमियम रिस्क के अनुसार लॉट चुनें"
+        qty_display = "₹450 प्रीमियम रिस्क के अनुसार लॉट चुनें (फीस सहित कुल SL ≤ ₹500)"
     else:
         instrument = "CoinDCX Futures (अधिकतम 5x Leverage)"
-        raw_qty = (max_sl_inr / risk_per_unit_inr) if risk_per_unit_inr > 0 else 0.0
+        raw_qty = (net_sl_inr / risk_per_unit_inr) if risk_per_unit_inr > 0 else 0.0
         max_leveraged_qty = (capital_inr * 5.0) / (ep * usdt_inr)
         final_qty = min(raw_qty, max_leveraged_qty)
-        qty_display = f"{final_qty:.2f} {base_coin} (SL पर नुकसान ≈ ₹500)"
+        qty_display = f"{final_qty:.2f} {base_coin} (₹450 नेट रिस्क + फीस ≤ ₹500)"
     fmt_fn = lambda v: f"${v:,.4f}" if v < 10 else f"${v:,.2f}"
     setup_row = {
         'कॉइन': tkr,
@@ -287,17 +317,18 @@ def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, max_sl_in
         'एंट्री भाव': fmt_fn(ep),
         'सटीक मात्रा (Qty)': qty_display,
         '₹500 सख्त Stop-Loss': f"{fmt_fn(sl_price)} (-{sl_pct:.2f}%)",
-        'Take Profit (CE Strike के पास)': f"{fmt_fn(tp_price)} (CE: {fmt_fn(ce_strike)})"
+        'Take Profit (CE / 1:2.5 RR)': f"{fmt_fn(tp_price)} (CE: {fmt_fn(ce_strike)})"
     }
     return {
         'has_trade': True,
-        'conclusion': f"{tkr} चारों Short Squeeze शर्तें पूरी कर रहा है (Alpha: +{best_m['alpha']:.2f}%, 6h: +{best_m['m6']:.2f}%, Flip Pressure: {best_r['flip_pressure_pct']}%)",
+        'conclusion': f"{tkr} चारों Short Squeeze शर्तें पूरी कर रहा है (Alpha: +{best_m['alpha']:.2f}%, 6h: +{best_m['m6']:.2f}%, Flip Pressure: {best_r['prev_flip_pressure_pct']}% → {best_r['flip_pressure_pct']}% ↑)",
         'setup_row': setup_row,
         'reversals': reversals
     }
 
 def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sample_matches=15):
     future_len, exp_label, rem_str = get_coindcx_expiry_candles(expiry_choice)
+    usdt_inr = get_live_usdt_inr()
     raw = yf.download(tickers=TARGET_COINS, period="60d", interval="15m", group_by='ticker', threads=True, progress=False, auto_adjust=True)
     results, close_dict = list(), dict()
     for ticker in TARGET_COINS:
@@ -329,6 +360,8 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sa
                 continue
             ev = evaluate_block_future(ohlc, df.index, top_o, block_len, future_len, is_gold=("XAUT" in ticker))
             flip_info = compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, ev['is_buy'], ev['avg_up_24h'], ev['avg_dn_24h'], block_len, future_len, sample_matches)
+            prev_ohlc, prev_vol = ohlc[-(block_len+5):-5], vol[-(block_len+5):-5]
+            prev_fp = compute_prev_pressure(ohlc, hist_vecs, prev_ohlc, prev_vol, block_len, future_len, sample_matches)
             bo, bd, ep = top_o[0], top_d[0], float(c_ohlc[-1, 3])
             results.append({
                 'ticker': ticker,
@@ -344,11 +377,12 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sa
                 'hist_end': df.index[bo+block_len-1].strftime('%d %b %Y %H:%M'),
                 'curr_df': c_df,
                 'hist_df': df.iloc[bo:bo+block_len+future_len],
+                'prev_flip_pressure_pct': prev_fp,
                 **ev,
                 **flip_info
             })
         except Exception:
             continue
     rel_analysis = compute_relative_reaction(close_dict)
-    chakravyuh_v4 = evaluate_chakravyuh_v4(results, rel_analysis)
+    chakravyuh_v4 = evaluate_chakravyuh_v4(results, rel_analysis, usdt_inr=usdt_inr)
     return results, rel_analysis, {'exp_label': exp_label, 'rem_str': rem_str, 'future_len': future_len, 'chakravyuh_v4': chakravyuh_v4}
