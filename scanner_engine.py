@@ -112,7 +112,6 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
         'avg_win_c': int(round(np.mean(win_candles))) if win_candles else 0,
         'avg_up_24h': avg_up, 'avg_dn_24h': avg_dn, 'matches_info': matches_info
     }
-
 def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_up, avg_dn, block_len, future_len, sample_matches=15, max_lookahead=24):
     target_dir = "BUY" if not current_is_buy else "SELL"
     curr_dir = "BUY" if current_is_buy else "SELL"
@@ -165,3 +164,142 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
         t_up = float(np.mean([max(0.0, ((np.max(ohlc[i+block_len:i+block_len+future_len, 1]) - ohlc[i+block_len-1, 3]) / ohlc[i+block_len-1, 3]) * 100.0) for i in t_chrono]))
         t_dn = float(np.mean([max(0.0, ((ohlc[i+block_len-1, 3] - np.min(ohlc[i+block_len:i+block_len+future_len, 2])) / ohlc[i+block_len-1, 3]) * 100.0) for i in t_chrono]))
         if (t_up >= t_dn) != current_is_buy:
+            instant_flip_price = test_p
+            break
+    if flip_candles is not None:
+        f_mins = flip_candles * 15
+        time_msg = f"{curr_dir} -> {target_dir} in ~{f_mins//60}h {f_mins%60}m ({flip_candles}c)"
+        pressure = max(base_pressure, min(98, int(round(100 - (flip_candles / max_lookahead) * 45))))
+    else:
+        time_msg = f"{curr_dir} Strong (>6h / 24c+ to {target_dir})"
+        pressure = base_pressure
+    price_msg = f"Instant {target_dir} at ${instant_flip_price:,.4f}" if instant_flip_price else f"No Instant {target_dir} within ±3.5%"
+    return {
+        'flip_target': target_dir,
+        'flip_candles': flip_candles if flip_candles is not None else 999,
+        'instant_flip_price': instant_flip_price,
+        'flip_countdown_str': time_msg,
+        'flip_price_str': price_msg,
+        'flip_pressure_pct': pressure
+    }
+
+def compute_relative_reaction(close_dict):
+    df = pd.DataFrame(close_dict).dropna()
+    if len(df) < 97:
+        return None
+    last_96 = df.iloc[-97:-1]
+    base_p = last_96.iloc[0]
+    end_p = last_96.iloc[-1]
+    mid_p = last_96.iloc[-25]
+    r24 = ((end_p - base_p) / base_p) * 100.0
+    r6 = ((end_p - mid_p) / mid_p) * 100.0
+    corr = last_96.pct_change().dropna().corr()
+    b24 = float(r24.get('BTC-USD', 0))
+    x24 = float(r24.get('XAUT-USD', 0))
+    e24 = float(r24.get('ETH-USD', 0))
+    s24 = float(r24.get('SOL-USD', 0))
+    regime = "RISK-ON (SOL/ETH Leading)" if (b24 > 0.5 and (e24 > b24 or s24 > b24) and x24 <= 0.5) else (
+        "RISK-OFF (Money Moving to Gold/XAUT)" if (b24 < -0.5 and x24 > 0.2) else (
+            "BTC DOMINANCE (Altcoins Lagging)" if (b24 > 0.5 and e24 < b24 and s24 < b24) else "MIXED / CONSOLIDATION"
+        )
+    )
+    rows = list()
+    metrics_map = dict()
+    for c in TARGET_COINS:
+        if c in r24:
+            m24_val = float(r24[c])
+            m6_val = float(r6[c])
+            alpha_val = m24_val - b24
+            role_val = "Anchor" if c == "BTC-USD" else (
+                "Safe-Haven" if c == "XAUT-USD" else (
+                    "Leader" if alpha_val > 0.5 else ("Lagging" if alpha_val < -0.5 else "In-Line")
+                )
+            )
+            metrics_map[c] = {'m24': m24_val, 'm6': m6_val, 'alpha': alpha_val, 'role': role_val}
+            rows.append({
+                'Asset': c,
+                '24h Move (96c)': f"{m24_val:+.2f}%",
+                'Last 6h Move (24c)': f"{m6_val:+.2f}%",
+                'Vs BTC (Alpha)': f"{alpha_val:+.2f}%",
+                'Vs Gold (XAUT)': f"{m24_val-x24:+.2f}%",
+                'BTC Sync (Corr)': f"{float(corr.loc[c, 'BTC-USD']) if 'BTC-USD' in corr else 0.0:+.2f}",
+                'Gold Sync (Corr)': f"{float(corr.loc[c, 'XAUT-USD']) if 'XAUT-USD' in corr else 0.0:+.2f}",
+                'Relative Role': role_val
+            })
+    core_cols = [c for c in ["BTC-USD", "ETH-USD", "SOL-USD", "XAUT-USD"] if c in corr.columns]
+    return {'regime': regime, 'table': rows, 'metrics_map': metrics_map, 'corr_matrix': corr.loc[core_cols, core_cols].round(2)}
+
+def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, max_sl_inr=500.0, usdt_inr=86.0):
+    if not results or not rel_analysis or 'metrics_map' not in rel_analysis:
+        return {'has_trade': False, 'conclusion': "अभी कोई Short Squeeze सेटअप नहीं है — कोई ट्रेड न लें", 'setup_row': None, 'reversals': list()}
+    m_map = rel_analysis['metrics_map']
+    pos_6h = [v['m6'] for v in m_map.values() if v['m6'] > 0]
+    avg_pos_6h = float(np.mean(pos_6h)) if pos_6h else 0.0
+    candidates = list()
+    reversals = list()
+    for r in results:
+        tkr = r['ticker']
+        if tkr not in m_map:
+            continue
+        m = m_map[tkr]
+        fp = float(r['flip_pressure_pct'])
+        cond_alpha = (m['alpha'] >= 3.00) and (m['role'] == 'Leader')
+        cond_6h = (m['m6'] > 0) and (avg_pos_6h > 0) and (m['m6'] >= 2.0 * avg_pos_6h)
+        cond_fp = (not r['is_buy']) and (55.0 <= fp <= 85.0)
+        cond_exhaustion = (m['m24'] <= 8.50)
+        if cond_alpha and cond_6h and cond_fp and cond_exhaustion:
+            candidates.append((m['alpha'], m['m6'], r, m))
+        if fp > 90.0 and r.get('flip_candles', 999) <= 2:
+            reversals.append(f"{tkr} (Pressure: {fp:.0f}%, {r['flip_countdown_str']}, {r['flip_price_str']})")
+    if not candidates:
+        return {
+            'has_trade': False,
+            'conclusion': "अभी कोई Short Squeeze सेटअप नहीं है — कोई ट्रेड न लें",
+            'setup_row': None,
+            'reversals': reversals
+        }
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    _, _, best_r, best_m = candidates[0]
+    tkr = best_r['ticker']
+    base_coin = tkr.split('-')[0]
+    ep = float(best_r['live_price'] if best_r['live_price'] > 0 else best_r['entry_price'])
+    ce_strike = float(best_r['ce_sell_strike'])
+    tp_price = ce_strike * 0.998
+    sl_pct = min(float(best_r['sl_pct']), 2.50)
+    sl_price = ep * (1.0 - sl_pct / 100.0)
+    risk_per_unit_inr = (ep - sl_price) * usdt_inr
+    if base_coin in ["BTC", "ETH", "SOL"]:
+        if float(best_r['opt_zero_rate']) >= 85.0:
+            instrument = "3-Day Expiry Option Spread (85%+ Zero Rate) / ATM Call Buy"
+        else:
+            instrument = "3-Day Expiry ATM / 1-Step OTM Call (CE) Option Buy"
+        qty_display = "₹500 अधिकतम प्रीमियम रिस्क के अनुसार लॉट चुनें"
+    else:
+        instrument = "CoinDCX Futures (अधिकतम 5x Leverage)"
+        raw_qty = (max_sl_inr / risk_per_unit_inr) if risk_per_unit_inr > 0 else 0.0
+        max_leveraged_qty = (capital_inr * 5.0) / (ep * usdt_inr)
+        final_qty = min(raw_qty, max_leveraged_qty)
+        qty_display = f"{final_qty:.2f} {base_coin} (SL पर नुकसान ≈ ₹500)"
+    fmt_fn = lambda v: f"${v:,.4f}" if v < 10 else f"${v:,.2f}"
+    setup_row = {
+        'कॉइन': tkr,
+        'दिशा': 'BUY (Short Squeeze)',
+        'स्ट्राइक / लेवरेज': instrument,
+        'एंट्री भाव': fmt_fn(ep),
+        'सटीक मात्रा (Qty)': qty_display,
+        '₹500 सख्त Stop-Loss': f"{fmt_fn(sl_price)} (-{sl_pct:.2f}%)",
+        'Take Profit (CE Strike के पास)': f"{fmt_fn(tp_price)} (CE: {fmt_fn(ce_strike)})"
+    }
+    return {
+        'has_trade': True,
+        'conclusion': f"{tkr} चारों Short Squeeze शर्तें पूरी कर रहा है (Alpha: +{best_m['alpha']:.2f}%, 6h: +{best_m['m6']:.2f}%, Flip Pressure: {best_r['flip_pressure_pct']}%)",
+        'setup_row': setup_row,
+        'reversals': reversals
+    }
+
+def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sample_matches=15):
+    future_len, exp_label, rem_str = get_coindcx_expiry_candles(expiry_choice)
+    raw = yf.download(tickers=TARGET_COINS, period="60d", interval="15m", group_by='ticker', threads=True, progress=False, auto_adjust=True)
+    results, close_dict = list(), dict()
+    for ticker in TARGET_COINS:
+        try:
