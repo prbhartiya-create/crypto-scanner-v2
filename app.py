@@ -5,11 +5,11 @@ import mplfinance as mpf
 from datetime import datetime
 from scanner_engine import analyze_96_candle_blocks
 
-st.set_page_config(page_title="CoinDCX Option Selling & 96c Analyzer", layout="wide")
-st.title("BTC • ETH • SOL • XAUT — CoinDCX 1:30 PM Expiry & Option Selling Analyzer")
+st.set_page_config(page_title="CoinDCX Option Selling & 96c Analyzer (Top 20)", layout="wide")
+st.title("Top 20 Coins — CoinDCX 1:30 PM Expiry & Option Selling Analyzer")
 
 def fmt_p(val):
-    return f"${val:,.2f}"
+    return f"${val:,.4f}" if val < 10 else f"${val:,.2f}"
 
 expiry_choice = st.radio(
     "Select CoinDCX Option Expiry Target (1:30 PM IST):",
@@ -17,8 +17,8 @@ expiry_choice = st.radio(
     horizontal=True
 )
 
-if st.button("Analyze Last 96 Candles & CoinDCX Expiry Strikes", type="primary", use_container_width=True):
-    with st.spinner("CoinDCX 1:30 PM IST एक्सपायरी समय और 60 दिनों के 15m डेटा का विश्लेषण हो रहा है..."):
+if st.button("Analyze Last 96 Candles & CoinDCX Expiry Strikes (20 Coins)", type="primary", use_container_width=True):
+    with st.spinner("Top 20 कॉइन्स के 60 दिनों के 15m डेटा और Flip Countdown का विश्लेषण हो रहा है..."):
         res_list, rel_analysis, exp_info = analyze_96_candle_blocks(block_len=96, expiry_choice=expiry_choice, sample_matches=15)
         st.session_state['block96_res'] = res_list
         st.session_state['block96_rel'] = rel_analysis
@@ -33,7 +33,7 @@ scan_time = st.session_state.get('block96_time', "")
 if res_list is not None and exp_info is not None:
     st.success(f"Target Expiry: **{exp_info['exp_label']}** | Time Remaining: **{exp_info['rem_str']}** | Updated: {scan_time}")
     if rel_analysis is not None:
-        st.subheader("Cross-Asset Relative Reaction (BTC • ETH • SOL • XAUT)")
+        st.subheader("Cross-Asset Relative Reaction (Top 20 Coins)")
         st.info(f"Market Regime: {rel_analysis['regime']}")
         c_rel1, c_rel2 = st.columns([2.2, 1])
         c_rel1.dataframe(pd.DataFrame(rel_analysis['table']), use_container_width=True, hide_index=True)
@@ -46,7 +46,8 @@ if res_list is not None and exp_info is not None:
             sl_p = ep * (1 - r['sl_pct']/100) if r['is_buy'] else ep * (1 + r['sl_pct']/100)
             tp_p = ep * (1 + r['target_pct']/100) if r['is_buy'] else ep * (1 - r['target_pct']/100)
             opt_rows.append({
-                'Coin': r['ticker'], 'Status': r['action_badge'],
+                'Coin': r['ticker'],
+                'Status': r['action_badge'],
                 'Best Option Play': r['best_opt_play'],
                 'Sell Call (CE) Above': f"{fmt_p(r['ce_sell_strike'])} (+{r['ce_sell_pct']:.2f}%)",
                 'Sell Put (PE) Below': f"{fmt_p(r['pe_sell_strike'])} (-{r['pe_sell_pct']:.2f}%)",
@@ -54,24 +55,33 @@ if res_list is not None and exp_info is not None:
                 'OOS (New 5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)"
             })
             fut_rows.append({
-                'Coin': r['ticker'], 'Status': r['action_badge'],
-                'Forecast to Expiry': r['direction'], 'OOS (5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)",
+                'Coin': r['ticker'],
+                'Status': r['action_badge'],
+                'Forecast to Expiry': r['direction'],
+                'Flip Countdown': r['flip_countdown_str'],
+                'Instant Flip Price': r['flip_price_str'],
+                'Flip Pressure': f"{r['flip_pressure_pct']}%",
+                'OOS (5)': f"{r['oos_wins']}/5 ({r['oos_wr']:.0f}%)",
                 'Total (15)': f"{r['overall_wr']:.0f}% ({r['total_wins']}/15)",
-                'Entry': fmt_p(ep), 'Safe SL': f"{fmt_p(sl_p)} ({r['sl_pct']:.2f}%)",
-                'Fast TP': f"{fmt_p(tp_p)} ({r['target_pct']:.2f}%)", 'R:R': f"1:{r['actual_rr']:.2f}"
+                'Entry': fmt_p(ep),
+                'Safe SL': f"{fmt_p(sl_p)} ({r['sl_pct']:.2f}%)",
+                'Fast TP': f"{fmt_p(tp_p)} ({r['target_pct']:.2f}%)",
+                'R:R': f"1:{r['actual_rr']:.2f}"
             })
         st.subheader(f"CoinDCX Option Selling Strikes (Expiring: {exp_info['exp_label']})")
         st.dataframe(pd.DataFrame(opt_rows), use_container_width=True, hide_index=True)
-        st.subheader(f"Futures / Directional Forecast (Next {exp_info['future_len']} Candles)")
+        st.subheader(f"Futures / Directional Forecast & Flip Radar (Next {exp_info['future_len']} Candles)")
         st.dataframe(pd.DataFrame(fut_rows), use_container_width=True, hide_index=True)
 
-        tabs = st.tabs([f"{r['action_badge']} | {r['ticker']}" for r in res_list])
-        for tab, b in zip(tabs, res_list):
+        tab_coins = [r for r in res_list if "AVOID" not in r['action_badge']] or res_list[:6]
+        tabs = st.tabs([f"{r['action_badge']} | {r['ticker']}" for r in tab_coins])
+        for tab, b in zip(tabs, tab_coins):
             with tab:
                 ep, lp = b['entry_price'], b['live_price']
                 sl_price = ep * (1 - b['sl_pct']/100.0) if b['is_buy'] else ep * (1 + b['sl_pct']/100.0)
                 tp_price = ep * (1 + b['target_pct']/100.0) if b['is_buy'] else ep * (1 - b['target_pct']/100.0)
                 st.write(f"**Current 96c:** {b['curr_start']} to {b['curr_end']} | **Best Match:** {b['hist_start']} to {b['hist_end']}")
+                st.info(f"🔄 **Flip Radar:** {b['flip_countdown_str']}  |  🎯 **{b['flip_price_str']}**  |  📊 **Flip Pressure:** {b['flip_pressure_pct']}%")
                 c1, c2, c3, c4, c5 = st.columns(5)
                 c1.metric("Status & OOS", b['action_badge'], f"OOS: {b['oos_wins']}/5 | Tot: {b['overall_wr']:.0f}%")
                 c2.metric("Entry / Live", fmt_p(ep), f"Live: {fmt_p(lp)}")
