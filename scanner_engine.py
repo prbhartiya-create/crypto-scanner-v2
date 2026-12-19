@@ -228,7 +228,6 @@ def compute_relative_reaction(close_dict):
             })
     core_cols = [c for c in ["BTC-USD", "ETH-USD", "SOL-USD", "XAUT-USD"] if c in corr.columns]
     return {'regime': regime, 'table': rows, 'metrics_map': metrics_map, 'corr_matrix': corr.loc[core_cols, core_cols].round(2)}
-
 def evaluate_chakravyuh_v4(results, rel_analysis, capital_inr=14000.0, max_sl_inr=500.0, usdt_inr=86.0):
     if not results or not rel_analysis or 'metrics_map' not in rel_analysis:
         return {'has_trade': False, 'conclusion': "अभी कोई Short Squeeze सेटअप नहीं है — कोई ट्रेड न लें", 'setup_row': None, 'reversals': list()}
@@ -303,3 +302,53 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sa
     results, close_dict = list(), dict()
     for ticker in TARGET_COINS:
         try:
+            if ticker not in raw.columns.get_level_values(0):
+                continue
+            df = raw[ticker].dropna(subset=['Open', 'High', 'Low', 'Close', 'Volume']).copy()
+            if len(df) < (block_len + future_len + 200):
+                continue
+            df.index = df.index.tz_localize('UTC').tz_convert('Asia/Kolkata') if df.index.tz is None else df.index.tz_convert('Asia/Kolkata')
+            close_dict[ticker] = df['Close']
+            ohlc, vol = df[['Open', 'High', 'Low', 'Close']].values, df['Volume'].values
+            c_ohlc, c_vol, c_df = ohlc[-(block_len+1):-1], vol[-(block_len+1):-1], df.iloc[-(block_len+1):-1]
+            c_vec = build_96_block_vectors(c_ohlc[np.newaxis, :, :], c_vol[np.newaxis, :])[0]
+            h_lim = len(ohlc) - (block_len + future_len + 2)
+            hist_vecs = build_96_block_vectors(
+                sliding_window_view(ohlc[:h_lim+block_len], (block_len, 4))[:, 0, :, :],
+                sliding_window_view(vol[:h_lim+block_len], block_len)
+            )
+            dists = np.linalg.norm(hist_vecs - c_vec, axis=1)
+            top_o, top_d = list(), list()
+            for s_i in np.argsort(dists):
+                if all(abs(int(s_i) - ch) >= 24 for ch in top_o):
+                    top_o.append(int(s_i))
+                    top_d.append(s_i)
+                if len(top_o) == sample_matches:
+                    break
+            if len(top_o) < sample_matches:
+                continue
+            ev = evaluate_block_future(ohlc, df.index, top_o, block_len, future_len, is_gold=("XAUT" in ticker))
+            flip_info = compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, ev['is_buy'], ev['avg_up_24h'], ev['avg_dn_24h'], block_len, future_len, sample_matches)
+            bo, bd, ep = top_o[0], top_d[0], float(c_ohlc[-1, 3])
+            results.append({
+                'ticker': ticker,
+                'live_price': float(ohlc[-1, 3]),
+                'entry_price': ep,
+                'ce_sell_strike': ep * (1 + ev['ce_sell_pct']/100.0),
+                'pe_sell_strike': ep * (1 - ev['pe_sell_pct']/100.0),
+                'similarity': max(0.0, (1.0 - (float(dists[bd])/18.0)) * 100.0),
+                'vol_ratio': float(np.mean(c_vol[-24:]) / max(np.mean(c_vol[:72]), 1e-8)),
+                'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'),
+                'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'),
+                'hist_start': df.index[bo].strftime('%d %b %Y %H:%M'),
+                'hist_end': df.index[bo+block_len-1].strftime('%d %b %Y %H:%M'),
+                'curr_df': c_df,
+                'hist_df': df.iloc[bo:bo+block_len+future_len],
+                **ev,
+                **flip_info
+            })
+        except Exception:
+            continue
+    rel_analysis = compute_relative_reaction(close_dict)
+    chakravyuh_v4 = evaluate_chakravyuh_v4(results, rel_analysis)
+    return results, rel_analysis, {'exp_label': exp_label, 'rem_str': rem_str, 'future_len': future_len, 'chakravyuh_v4': chakravyuh_v4}
