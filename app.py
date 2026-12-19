@@ -32,6 +32,25 @@ scan_time = st.session_state.get('block96_time', "")
 
 if res_list is not None and exp_info is not None:
     st.success(f"Target Expiry: **{exp_info['exp_label']}** | Time Remaining: **{exp_info['rem_str']}** | Updated: {scan_time}")
+
+    cv4 = exp_info.get('chakravyuh_v4', None)
+    if cv4 is not None:
+        st.markdown("---")
+        st.header("🎯 चक्रव्यूह मोड v4 (Short Squeeze + Liquidity Hunt | ₹14,000 Strict Rules)")
+        if not cv4['has_trade']:
+            st.error(f"### 1. एकमात्र निष्कर्ष: {cv4['conclusion']}")
+            st.write("**2. सीधा ट्रेड सेटअप तालिका:** अभी चारों शर्तें पूरी न होने के कारण कोई ट्रेड सक्रिय नहीं है।")
+        else:
+            st.success(f"### 1. एकमात्र निष्कर्ष: {cv4['conclusion']}")
+            st.write("**2. सीधा ट्रेड सेटअप तालिका:**")
+            st.dataframe(pd.DataFrame([cv4['setup_row']]), use_container_width=True, hide_index=True)
+
+        warn_msg = "**3. रिस्क चेतावनी:** एक समय में केवल 1 ट्रेड लें, एवरेजिंग सख्त मना है, +2% मुनाफा दिखते ही SL को एंट्री भाव पर लाएं, और कुल नुकसान ₹1,000 से ऊपर न जाने दें।"
+        if cv4.get('reversals'):
+            warn_msg += "\n\n⚠️ **रिवर्सल वॉच (Flip Pressure > 90% व 15–30m Countdown — केवल Instant Flip Price टूटने पर देखें):** " + " | ".join(cv4['reversals'])
+        st.warning(warn_msg)
+        st.markdown("---")
+
     if rel_analysis is not None:
         st.subheader("Cross-Asset Relative Reaction (Top 20 Coins)")
         st.info(f"Market Regime: {rel_analysis['regime']}")
