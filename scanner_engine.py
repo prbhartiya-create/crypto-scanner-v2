@@ -63,7 +63,8 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
         exp_ret = ((float(fut[-1, 3]) - ep) / ep) * 100.0
         if -pe_sell_pct < exp_ret < ce_sell_pct:
             both_zero += 1
-            if o_idx in oos_set: oos_zero += 1
+            if o_idx in oos_set:
+                oos_zero += 1
         sl_p = ep * (1 - sl_pct/100.0) if is_buy else ep * (1 + sl_pct/100.0)
         tp_p = ep * (1 + target_pct/100.0) if is_buy else ep * (1 - target_pct/100.0)
         is_win, out_txt, c_taken = False, "Expiry Time Out", future_len
@@ -83,7 +84,8 @@ def evaluate_block_future(ohlc_values, df_index, top_orig_indices, block_len, fu
         if is_win:
             total_wins += 1
             win_candles.append(c_taken)
-            if o_idx in oos_set: oos_wins += 1
+            if o_idx in oos_set:
+                oos_wins += 1
         m_fav = ((np.max(fut[:, 1]) - ep)/ep*100.0) if is_buy else ((ep - np.min(fut[:, 2]))/ep*100.0)
         m_adv = ((ep - np.min(fut[:, 2]))/ep*100.0) if is_buy else ((np.max(fut[:, 1]) - ep)/ep*100.0)
         matches_info.append({
@@ -117,11 +119,9 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
     total_power = max(avg_up + avg_dn, 1e-8)
     minority_power = avg_up if not current_is_buy else avg_dn
     base_pressure = min(99, max(5, int(round((minority_power / total_power) * 180))))
-
     last_close = float(c_ohlc[-1, 3])
     last_vol = float(np.mean(c_vol[-4:]))
     flip_candles = None
-
     sim_ohlc = c_ohlc.copy()
     sim_vol = c_vol.copy()
     flat_candle = np.array([[last_close, last_close * 1.0005, last_close * 0.9995, last_close]])
@@ -144,7 +144,6 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
         if (s_up >= s_dn) != current_is_buy:
             flip_candles = step
             break
-
     instant_flip_price = None
     pct_steps = [0.4, 0.8, 1.2, 1.8, 2.5, 3.5] if not current_is_buy else [-0.4, -0.8, -1.2, -1.8, -2.5, -3.5]
     for pct in pct_steps:
@@ -166,6 +165,3 @@ def compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, current_is_buy, avg_u
         t_up = float(np.mean([max(0.0, ((np.max(ohlc[i+block_len:i+block_len+future_len, 1]) - ohlc[i+block_len-1, 3]) / ohlc[i+block_len-1, 3]) * 100.0) for i in t_chrono]))
         t_dn = float(np.mean([max(0.0, ((ohlc[i+block_len-1, 3] - np.min(ohlc[i+block_len:i+block_len+future_len, 2])) / ohlc[i+block_len-1, 3]) * 100.0) for i in t_chrono]))
         if (t_up >= t_dn) != current_is_buy:
-            instant_flip_price = test_p
-            break
-
