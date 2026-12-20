@@ -426,3 +426,36 @@ def analyze_96_candle_blocks(block_len=96, expiry_choice="Today 1:30 PM IST", sa
                     top_d.append(s_i)
                 if len(top_o) == sample_matches:
                     break
+            if len(top_o) < sample_matches:
+                continue
+            ev = evaluate_block_future(ohlc, df.index, top_o, block_len, future_len, is_gold=("XAUT" in ticker))
+            flip_info = compute_flip_countdown(ohlc, hist_vecs, c_ohlc, c_vol, ev['is_buy'], ev['avg_up_24h'], ev['avg_dn_24h'], block_len, future_len, sample_matches)
+            prev_ohlc, prev_vol = ohlc[-(block_len+5):-5], vol[-(block_len+5):-5]
+            prev_fp = compute_prev_pressure(ohlc, hist_vecs, prev_ohlc, prev_vol, ev['is_buy'], block_len, future_len, sample_matches)
+            bo, bd, ep = top_o[0], top_d[0], float(c_ohlc[-1, 3])
+            disp_name = "TON-USD" if ticker == "TON11419-USD" else ticker
+            results.append({
+                'ticker': disp_name,
+                'raw_ticker': ticker,
+                'live_price': float(ohlc[-1, 3]),
+                'entry_price': ep,
+                'ce_sell_strike': ep * (1 + ev['ce_sell_pct']/100.0),
+                'pe_sell_strike': ep * (1 - ev['pe_sell_pct']/100.0),
+                'similarity': max(0.0, (1.0 - (float(dists[bd])/18.0)) * 100.0),
+                'vol_ratio': float(np.mean(c_vol[-24:]) / max(np.mean(c_vol[:72]), 1e-8)),
+                'curr_start': c_df.index[0].strftime('%d %b %Y %H:%M'),
+                'curr_end': c_df.index[-1].strftime('%d %b %Y %H:%M'),
+                'hist_start': df.index[bo].strftime('%d %b %Y %H:%M'),
+                'hist_end': df.index[bo+block_len-1].strftime('%d %b %Y %H:%M'),
+                'curr_df': c_df,
+                'hist_df': df.iloc[bo:bo+block_len+future_len],
+                'prev_flip_pressure_pct': prev_fp,
+                **ev,
+                **flip_info
+            })
+        except Exception:
+            continue
+    rel_analysis = compute_relative_reaction(close_dict)
+    chakravyuh_v4 = evaluate_chakravyuh_v4(results, rel_analysis, funding_map, usdt_inr=usdt_inr)
+    return results, rel_analysis, {'exp_label': exp_label, 'rem_str': rem_str, 'future_len': future_len, 'chakravyuh_v4': chakravyuh_v4}
+
