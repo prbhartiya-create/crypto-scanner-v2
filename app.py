@@ -52,10 +52,10 @@ if res_list is not None and exp_info is not None:
         st.markdown("---")
 
     if rel_analysis is not None:
-        st.subheader("Cross-Asset Relative Reaction (Top 20 Coins)")
+        st.subheader(f"Cross-Asset Relative Reaction (Top {len(rel_analysis['table'])} Coins)")
         st.info(f"Market Regime: {rel_analysis['regime']}")
         c_rel1, c_rel2 = st.columns([2.2, 1])
-        c_rel1.dataframe(pd.DataFrame(rel_analysis['table']), use_container_width=True, hide_index=True)
+        c_rel1.dataframe(pd.DataFrame(rel_analysis['table']), use_container_width=True, hide_index=True, height=740)
         c_rel2.dataframe(rel_analysis['corr_matrix'], use_container_width=True)
 
     if len(res_list) > 0:
@@ -88,9 +88,9 @@ if res_list is not None and exp_info is not None:
                 'R:R': f"1:{r['actual_rr']:.2f}"
             })
         st.subheader(f"CoinDCX Option Selling Strikes (Expiring: {exp_info['exp_label']})")
-        st.dataframe(pd.DataFrame(opt_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(opt_rows), use_container_width=True, hide_index=True, height=740)
         st.subheader(f"Futures / Directional Forecast & Flip Radar (Next {exp_info['future_len']} Candles)")
-        st.dataframe(pd.DataFrame(fut_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(fut_rows), use_container_width=True, hide_index=True, height=740)
 
         tab_coins = [r for r in res_list if "AVOID" not in r['action_badge']] or res_list[:6]
         tabs = st.tabs([f"{r['action_badge']} | {r['ticker']}" for r in tab_coins])
